@@ -36,8 +36,8 @@ class MockVapi(http.server.BaseHTTPRequestHandler):
         b = json.dumps(out).encode(); self.send_response(201); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
 _ms = http.server.ThreadingHTTPServer(('127.0.0.1', 8139), MockVapi); threading.Thread(target=_ms.serve_forever, daemon=True).start()
 def tok(offset, nonce=None): exp = str(int(time.time()) + offset); nonce = nonce or os.urandom(4).hex(); return exp + '.' + nonce + '.' + hmac.new(SECRET.encode(), ('call:' + exp + '.' + nonce).encode(), hashlib.sha256).hexdigest()[:32]
-def start(port, db):
-    env = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=db, PORT=str(port), CALL_MAX='3', CALL_SECRET=SECRET, VAPI_PRIVATE_KEY='sk-synthetic', KS_TEST_MODE='1', KS_VAPI_BASE='http://127.0.0.1:8139', FARMER_KEY_HASHES='')
+def start(port, db, cap='3'):
+    env = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=db, PORT=str(port), CALL_MAX=cap, CALL_SECRET=SECRET, VAPI_PRIVATE_KEY='sk-synthetic', KS_TEST_MODE='1', KS_VAPI_BASE='http://127.0.0.1:8139', FARMER_KEY_HASHES='')
     if os.environ.get('DATABASE_URL'): pass
     p = subprocess.Popen([sys.executable, 'adapter.py'], env=env)
     for _ in range(120):
@@ -198,6 +198,18 @@ try:
     ths = [threading.Thread(target=go, args=(k,)) for k in range(8)]; [x.start() for x in ths]; [x.join() for x in ths]
     check(sorted(res) == [200] + [403] * 7 and len(MOCK['seen']) == n0 + 1, 'default cap one: 8 concurrent links, exactly 1 claimed and exactly 1 provider create request')
 finally: p.terminate(); p.wait()
+# lifetime cap 4 with 3 claims already recorded (the live 26 Nov history): exactly ONE more claim may succeed, even if the env asks for more; history is kept, never reset
+sys.path.insert(0, '.'); import ledger_core as _L4
+_d4 = tempfile.mktemp(); _c4 = _L4.connect(_d4)
+for _k in range(3): _L4.claim_call(_c4, 'prior-%d' % _k, 3, 'prior')
+check(_c4.execute('SELECT COUNT(*) FROM call_claims').fetchone()[0] == 3, 'cap-4 setup: 3 prior claims seeded')
+_c4.close(); p = start(8143, _d4, '9')
+try:
+    n0 = len(MOCK['seen']); MOCK['mode'] = 'ok'
+    s_a = claim(8143, tok(900))[0]; s_b = claim(8143, tok(901))[0]; s_c = claim(8143, tok(902))[0]
+    check((s_a, s_b, s_c) == (200, 403, 403) and len(MOCK['seen']) == n0 + 1, 'CALL_MAX=9 clamps to 4: with 3 prior claims exactly one more claim and one provider create request, then refused')
+finally: p.terminate(); p.wait()
+_c4 = _L4.connect(_d4); check(_c4.execute('SELECT COUNT(*) FROM call_claims').fetchone()[0] == 4, 'cap-4: history kept, 4 lifetime claims total')
 # concurrency: many different tokens racing on separate connections must pass the cap of 3 exactly, every round
 import threading
 sys.path.insert(0, '.'); import ledger_core as L
