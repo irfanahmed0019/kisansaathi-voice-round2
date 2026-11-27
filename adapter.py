@@ -289,6 +289,11 @@ class H(BaseHTTPRequestHandler):
             with LOCK:
                 try: return self._send(200, L.pending_dialog(DB, cid))
                 except Exception: return self._send(200, {'awaiting': False})
+        if self.path in ('/vendor/react.production.min.js', '/vendor/react-dom.production.min.js'):  # React is bundled in the repo so the first screen works offline; if the file is absent (older deploys) fall back to the pinned CDN copy
+            fn = self.path.rsplit('/', 1)[1]; fp = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vendor', fn)
+            if os.path.exists(fp):
+                d = open(fp, 'rb').read(); self.send_response(200); self.send_header('Content-Type', 'application/javascript; charset=utf-8'); self.send_header('Cache-Control', 'public, max-age=86400'); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d); return
+            self.send_response(302); self.send_header('Location', 'https://unpkg.com/' + ('react-dom' if 'dom' in fn else 'react') + '@18.3.1/umd/' + fn); self.end_headers(); return
         if self.path.split('?')[0] in ('/', '/dashboard'):
             d = open(os.path.join(os.path.dirname(__file__), 'dashboard.html'), 'rb').read(); self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
         elif self.path.split('?')[0] == '/call':
