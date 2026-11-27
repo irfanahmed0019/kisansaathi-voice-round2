@@ -36,6 +36,34 @@ def route(path, b):
             try: DB.rollback()
             except Exception: pass
             raise
+
+LLM_KEY = os.environ.get('GROQ_API_KEY', ''); LLM_ON = os.environ.get('LLM_ON') == '1' and bool(LLM_KEY)
+LLM_MODEL = os.environ.get('LLM_MODEL', 'openai/gpt-oss-20b'); LLM_LOG = []; LLM_HIST = {}
+LLM_URL = (os.environ.get('KS_LLM_URL') if os.environ.get('KS_TEST_MODE') == '1' else None) or 'https://api.groq.com/openai/v1/chat/completions'
+LLM_SYSTEM = ("You are KisanSaathi, a friendly voice helper for Indian farmers. You are an AI, not a person. Reply in one or two short, plain sentences, in the same language the farmer used (English, Hindi or Malayalam). "
+    "You can only help with: noting sales and expenses, telling the money balance, and explaining a few government schemes. You cannot save, change or delete anything yourself, so never say that something was saved, recorded or deleted. "
+    "If the farmer wants to note a sale or expense, tell them to say it like: I sold 50 kg onion for 900 rupees. "
+    "Do not give weather, crop, pest, medicine, market price or legal advice and never invent facts; say you cannot help with that yet. Greetings and small talk are fine; answer them naturally and briefly.")
+_LLM_BAD = re.compile(r"\b(saved|recorded|stored|deleted|removed|updated|added to your ledger)\b", re.I)
+def llm_chat(key, text):
+    """Free-tier chat reply for non-ledger talk in the public sample only. It returns text only and can never save anything: ledger writes stay with the deterministic parser and the farmer's own yes. None means: use the fixed fallback."""
+    import urllib.request
+    if not LLM_ON or not text or len(text) > 400: return None
+    now = time.time(); LLM_LOG[:] = [t for t in LLM_LOG if now - t < 86400]
+    if len(LLM_LOG) >= 300 or sum(1 for t in LLM_LOG if now - t < 60) >= 10: return None
+    hist = LLM_HIST.setdefault(key, [])
+    msgs = [{'role': 'system', 'content': LLM_SYSTEM}] + hist[-6:] + [{'role': 'user', 'content': text}]
+    body = json.dumps({'model': LLM_MODEL, 'messages': msgs, 'max_tokens': 500, 'temperature': 0.5, 'reasoning_effort': 'low'}).encode()
+    req = urllib.request.Request(LLM_URL, body, {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + LLM_KEY, 'User-Agent': 'kisansaathi/1'})
+    LLM_LOG.append(now)
+    try:  # one attempt, no retry: a failed or throttled call falls back to the fixed reply
+        j = json.loads(urllib.request.urlopen(req, timeout=12).read()); out = ' '.join((j['choices'][0]['message'].get('content') or '').split())[:320]
+    except Exception: return None
+    if not out or _LLM_BAD.search(out): return None
+    hist += [{'role': 'user', 'content': text}, {'role': 'assistant', 'content': out}]
+    del hist[:-12]
+    if len(LLM_HIST) > 200: LLM_HIST.clear()
+    return out
 CALL_LANG = {}  # (phone, call) -> 'hi' / 'ml': a bare "yes" or "no" is answered in the language of the draft it confirms
 def _route(path, b):
     r = _route0(path, b)
@@ -75,6 +103,9 @@ def _route0(path, b):
             if not msg: return {'intent': i, 'say': 'What should I remind you about?'}
             if not when: return {'intent': i, 'say': 'Which date should I remind you? Say it with the date, for example: remind me to ' + msg + ' on 30 November.'}
             r = L.make_reminder(DB, f, call, msg, when); return {'intent': i, 'say': r.get('say') or r.get('ask'), 'awaiting': True}
+        if not waiting and b.get('_llm'):
+            _lr = llm_chat((b.get('phone'), call), u)
+            if _lr: return {'intent': 'chat', 'say': _lr}
         if not waiting:
             _st = RI.smalltalk(u)
             if _st: return {'intent': 'smalltalk', 'say': _st}
@@ -238,6 +269,7 @@ def dash_route(op, b, hdr):
         return 200, {'warm': 'started'}
     if op == '/transcribe': return transcribe(b)
     b = dict(b); b['phone'] = phone; b['call_id'] = ('dash-' + str(b.get('call_id', '')))[:80]
+    b['_llm'] = bool(sample)  # server-set: only the public sample talks to the chat model, never a signed-in private farmer
     res = route(op, b)
     if isinstance(res, dict): res = dict(res, scope='sample' if sample else 'private')  # server-verified scope: the UI shows signed in only from this, never from a non-empty key
     return 200, res
