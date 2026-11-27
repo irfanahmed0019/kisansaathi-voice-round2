@@ -1,0 +1,360 @@
+"""Call-link tests: a signed link is single use and the claim survives a restart (persistent in the database). Synthetic key and a MOCK Vapi server: no real Vapi call is ever made."""
+import os, sys, json, time, hmac, hashlib, subprocess, tempfile, urllib.request, urllib.error, socket
+ok = 0
+def check(c, m):
+    global ok
+    assert c, 'FAIL: ' + m; ok += 1; print('pass', m)
+SECRET = 'test-call-secret'
+_sc = None
+if os.environ.get('DATABASE_URL'):  # Postgres run: everything, adapters included, lives in one throwaway schema; the default schema is never touched
+    import psycopg
+    _sc = 't_cc' + str(int(time.time())); _adm = psycopg.connect(os.environ['DATABASE_URL'], autocommit=True); _adm.execute('CREATE SCHEMA ' + _sc)
+    os.environ['PGOPTIONS'] = '-c search_path=' + _sc; os.environ.pop('KS_PG_FRESH_SCHEMA', None)
+
+import threading, http.server
+MOCK = {'mode': 'ok', 'seen': []}
+class MockVapi(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        MOCK.setdefault('gets', []).append({'path': self.path, 'auth': self.headers.get('Authorization')})
+        out = {'id': 'c36937f5-e771-49f7-853b-65acca5f351e', 'maxDurationSeconds': 600 if MOCK['mode'] == 'badcap' else 120, 'silenceTimeoutSeconds': 20}
+        if MOCK['mode'] == 'badsilence': out['silenceTimeoutSeconds'] = 30
+        if MOCK['mode'] == 'asst500': self.send_response(500); self.end_headers(); return
+        b = json.dumps(out).encode(); self.send_response(200); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+    def do_POST(self):
+        n = int(self.headers.get('Content-Length', 0)); body = self.rfile.read(n)
+        MOCK['seen'].append({'path': self.path, 'auth': self.headers.get('Authorization'), 'body': json.loads(body or b'{}')})
+        m = MOCK['mode']
+        if m == 'err500': self.send_response(500); self.end_headers(); self.wfile.write(b'{}'); return
+        if m == 'err400': self.send_response(400); self.end_headers(); self.wfile.write(b'{}'); return
+        if m == 'err408': self.send_response(408); self.end_headers(); self.wfile.write(b'{}'); return
+        if m == 'garbage': self.send_response(201); self.send_header('Content-Length', '3'); self.end_headers(); self.wfile.write(b'xyz'); return
+        out = {'id': 'call-synth-%d' % len(MOCK['seen']), 'assistantId': 'c36937f5-e771-49f7-853b-65acca5f351e', 'transport': {'type': 'web', 'callUrl': 'https://synthetic.daily.co/room-%d' % len(MOCK['seen'])}}
+        if m == 'nourl': out['transport'].pop('callUrl')
+        if m == 'evilhost': out['transport']['callUrl'] = 'https://evil.example.com/room'
+        if m == 'otherassistant': out['assistantId'] = 'someone-else'
+        b = json.dumps(out).encode(); self.send_response(201); self.send_header('Content-Type', 'application/json'); self.send_header('Content-Length', str(len(b))); self.end_headers(); self.wfile.write(b)
+_ms = http.server.ThreadingHTTPServer(('127.0.0.1', 8139), MockVapi); threading.Thread(target=_ms.serve_forever, daemon=True).start()
+def tok(offset, nonce=None): exp = str(int(time.time()) + offset); nonce = nonce or os.urandom(4).hex(); return exp + '.' + nonce + '.' + hmac.new(SECRET.encode(), ('call:' + exp + '.' + nonce).encode(), hashlib.sha256).hexdigest()[:32]
+def start(port, db):
+    env = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=db, PORT=str(port), CALL_MAX='3', CALL_SECRET=SECRET, VAPI_PRIVATE_KEY='sk-synthetic', KS_TEST_MODE='1', KS_VAPI_BASE='http://127.0.0.1:8139', FARMER_KEY_HASHES='')
+    if os.environ.get('DATABASE_URL'): pass
+    p = subprocess.Popen([sys.executable, 'adapter.py'], env=env)
+    for _ in range(120):
+        try: socket.create_connection(('localhost', port), timeout=0.5).close(); break
+        except OSError: time.sleep(0.5)
+    return p
+def claim(port, t):
+    r = urllib.request.Request(f'http://localhost:{port}/call/claim', json.dumps({'t': t}).encode(), {'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(r) as x: return x.status, json.loads(x.read())
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b'{}')
+def page(port, t):
+    try:
+        with urllib.request.urlopen(f'http://localhost:{port}/call?t={t}') as x: return x.status
+    except urllib.error.HTTPError as e: return e.code
+def page_full(port, t):
+    try:
+        with urllib.request.urlopen(f'http://localhost:{port}/call?t={t}') as x: return x.status, x.headers.get('Content-Type', ''), x.read().decode()
+    except urllib.error.HTTPError as e: return e.code, e.headers.get('Content-Type', ''), e.read().decode()
+db = tempfile.mktemp(); t1 = tok(300); t2 = tok(301); t3 = tok(302); t4 = tok(303)
+p = start(8131, db)
+try:
+    check(page(8131, t1) == 200, 'unused signed link opens the call page')
+    s, r = claim(8131, t1); check(s == 200 and r.get('webCallUrl', '').startswith('https://synthetic.daily.co/') and r.get('id') and 'key' not in r and 'sk-synthetic' not in json.dumps(r), 'first claim returns the join URL and id, never a key')
+    seen = MOCK['seen']; check(len(seen) == 1 and seen[0]['path'] == '/call/web' and seen[0]['auth'] == 'Bearer sk-synthetic' and seen[0]['body'] == {'assistantId': 'c36937f5-e771-49f7-853b-65acca5f351e'}, 'the server sent exactly one create request: fixed assistant id, no overrides, no transient assistant, private key only in the server header')
+    check(MOCK['gets'][0]['path'] == '/assistant/c36937f5-e771-49f7-853b-65acca5f351e' and MOCK['gets'][0]['auth'] == 'Bearer sk-synthetic', 'assistant limits are read first (120 s / 20 s check), read-only')
+    check(b'sk-synthetic' not in urllib.request.urlopen('http://localhost:8131/dash/config').read() and 'sk-synthetic' not in open('adapter.py').read(), 'private key is not in any page response or in the source')
+    check(claim(8131, t1)[0] == 403 and len(MOCK['seen']) == 1, 'second claim of the same link is refused and no second provider request is made')
+    check(page(8131, t1) == 404, 'a claimed link no longer opens the page')
+    s, ct, bd = page_full(8131, 'bad.token'); check(s == 404 and ct.startswith('text/html') and 'expired or is no longer available' in bd and '<!doctype html>' in bd and 'No call was started' not in bd, 'an invalid or used link gets a styled HTML 404 page with neutral wording (a used link may have started a call)')
+    check(claim(8131, 'bad.token')[0] == 403 and claim(8131, tok(-5))[0] == 403, 'forged and expired links are refused')
+finally: p.terminate(); p.wait()
+p = start(8131, db)
+try:
+    check(claim(8131, t1)[0] == 403 and page(8131, t1) == 404, 'claim survives a server restart (no replay after restart)')
+    check(claim(8131, t2)[0] == 200 and claim(8131, t3)[0] == 200, 'two more links claim')
+    check(claim(8131, t4)[0] == 403, 'fourth claim in total is refused (cap of 3 holds across restarts)')
+finally: p.terminate(); p.wait()
+# draft-state: structured, language-neutral yes/no-draft state for the call page, driven end-to-end through the real tool path
+def ds(port, t, c):
+    try:
+        with urllib.request.urlopen(f'http://localhost:{port}/call/draft-state?t={t}&call={c}') as x: return x.status, json.loads(x.read())
+    except urllib.error.HTTPError as e: return e.code, {}
+def vapi_tool_call(port, cid, tid, name, args):
+    body = json.dumps({'message': {'type': 'tool-calls', 'call': {'id': cid, 'type': 'webCall'}, 'toolCallList': [{'id': tid, 'function': {'name': name, 'arguments': args}}]}}).encode()
+    r = urllib.request.Request(f'http://localhost:{port}/vapi', body, {'Content-Type': 'application/json', 'X-Adapter-Token': 'x'})
+    with urllib.request.urlopen(r) as x: return json.loads(x.read())
+db = tempfile.mktemp(); p = start(8135, db)
+try:
+    dst = tok(300)
+    check(ds(8135, 'bad.token', 'call-ds-1')[0] == 404, 'draft-state refuses a forged link')
+    check(ds(8135, dst, '')[0] == 404, 'draft-state needs a call id')
+    check(ds(8135, dst, 'call-ds-1') == (200, {'awaiting': False}), 'no draft yet: not awaiting')
+    r = vapi_tool_call(8135, 'call-ds-1', 't1', 'record_entry', {'type': 'sale', 'item': 'onion', 'quantity': 50, 'unit': 'kg', 'amount_inr': 900, 'utterance': 'I sold 50 kg onion for 900 rupees'})
+    check('results' in r and 'result' in r['results'][0], 'record_entry returns a read-back')
+    s, d = ds(8135, dst, 'call-ds-1'); check(s == 200 and d.get('awaiting') is True and d.get('kind') == 'txn', 'after record_entry the structured state is awaiting confirmation')
+    r = vapi_tool_call(8135, 'call-ds-1', 't2', 'confirm_reply', {'utterance': 'yes'})
+    check('results' in r, 'confirm_reply answers')
+    check(ds(8135, dst, 'call-ds-1') == (200, {'awaiting': False}), 'after yes the draft is saved and nothing awaits')
+    r = vapi_tool_call(8135, 'call-ds-2', 't3', 'record_entry', {'type': 'sale', 'utterance': 'I sold onions'})
+    check('results' in r and 'result' in r['results'][0], 'an unclear amount gets a clarifying question')
+    check(ds(8135, dst, 'call-ds-2') == (200, {'awaiting': False}), 'a clarifying question is NOT awaiting confirmation')
+finally: p.terminate(); p.wait()
+# provider failure modes: every one fails closed, returns no URL, and BURNS the link - one-attempt scope: the claim is never released, whatever the provider outcome; the attempt is durably logged (rejected vs unknown) for audit.
+CERTAIN = ('badcap', 'badsilence', 'asst500', 'err400')
+for i, mode in enumerate(['nourl', 'evilhost', 'otherassistant', 'err500', 'badcap', 'badsilence', 'asst500', 'err400', 'err408', 'garbage']):  # a fresh database per mode: the total cap of 3 would otherwise hide the fourth
+    db2 = tempfile.mktemp()
+    if _sc:
+        import ledger_core as _L; _c = _L.connect(); _c.execute('DELETE FROM call_claims'); _c.commit()  # throwaway schema only
+    p = start(8132, db2)
+    try:
+        MOCK['mode'] = mode; before = len(MOCK['seen']); tk = tok(400 + i); s, r = claim(8132, tk)
+        check(s == 502 and 'webCallUrl' not in r and len(MOCK['seen']) == before + (0 if mode in ('badcap', 'badsilence', 'asst500') else 1), 'provider mode %s fails closed with 502 and no URL' % mode)
+        if mode in ('nourl', 'evilhost', 'otherassistant', 'err500', 'garbage', 'err408'): check('outcome unknown' in r['error'] and 'Do not retry' in r['error'] and r.get('retry') is False, 'mode %s is reported as UNKNOWN outcome (a call may exist), not as safe, no retry' % mode)
+        if mode == 'err400': check('no call was created' in r['error'] and r.get('retry') is False, 'a 4xx provider rejection is reported as known no-call, and still offers no retry')
+        s2, r2 = claim(8132, tk)
+        check(s2 == 403 and 'webCallUrl' not in r2 and len(MOCK['seen']) == before + (0 if mode in ('badcap', 'badsilence', 'asst500') else 1), 'one-attempt scope: %s failure burns the link - no second provider request, no retry' % mode)
+        check(r2.get('error') == 'expired or used', 'the burned link tells the next tap it is used (%s)' % mode)
+    finally: MOCK['mode'] = 'ok'; p.terminate(); p.wait()
+MOCK['mode'] = 'ok'
+# no private key configured: the route is off, nothing is sent to the provider
+def start_nokey(port, db):
+    env = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=db, PORT=str(port), CALL_SECRET=SECRET, KS_TEST_MODE='1', KS_VAPI_BASE='http://127.0.0.1:8139', FARMER_KEY_HASHES='')
+    env.pop('VAPI_PRIVATE_KEY', None); pr = subprocess.Popen([sys.executable, 'adapter.py'], env=env)
+    for _ in range(120):
+        try: socket.create_connection(('localhost', port), timeout=0.5).close(); break
+        except OSError: time.sleep(0.5)
+    return pr
+before = len(MOCK['seen']); p = start_nokey(8133, tempfile.mktemp())
+try: check(claim(8133, tok(500))[0] == 403 and page(8133, tok(501)) == 404 and len(MOCK['seen']) == before, 'no private key configured: page 404, claim 403, no provider request')
+finally: p.terminate(); p.wait()
+# the base-URL override works in test mode only
+env = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=tempfile.mktemp(), PORT='8134', CALL_SECRET=SECRET, VAPI_PRIVATE_KEY='sk-synthetic', KS_VAPI_BASE='http://127.0.0.1:8139', FARMER_KEY_HASHES='')
+env.pop('KS_TEST_MODE', None); pr = subprocess.Popen([sys.executable, 'adapter.py'], env=env)
+for _ in range(120):
+    try: socket.create_connection(('localhost', 8134), timeout=0.5).close(); break
+    except OSError: time.sleep(0.5)
+before = len(MOCK['seen'])
+try: s, r = claim(8134, tok(600)); check(len(MOCK['seen']) == before and s in (502, 403), 'outside test mode the provider base URL override is ignored (nothing reaches the mock)')
+finally: pr.terminate(); pr.wait()
+# operator-only mint: off by default, adapter-token only, minted link works exactly once and respects the cap
+def post_mint(port, token=None, body=b'{}'):
+    h = {'Content-Type': 'application/json'}
+    if token: h['X-Adapter-Token'] = token
+    r = urllib.request.Request(f'http://localhost:{port}/call/mint', body, h)
+    try:
+        with urllib.request.urlopen(r) as x: return x.status, json.loads(x.read())
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b'{}')
+def start_mint(port, db, mint, secret=SECRET, key='sk-synthetic'):
+    if _sc:
+        import ledger_core as _L2; _c2 = _L2.connect(); _c2.execute('DELETE FROM call_claims'); _c2.commit()  # throwaway schema only: fresh claim table per server
+    env = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='admin-synth', DB_PATH=db, PORT=str(port), KS_TEST_MODE='1', KS_VAPI_BASE='http://127.0.0.1:8139', FARMER_KEY_HASHES='')
+    for k, v in (('CALL_MINT', mint), ('CALL_SECRET', secret), ('VAPI_PRIVATE_KEY', key)):
+        if v: env[k] = v
+        else: env.pop(k, None)
+    pr = subprocess.Popen([sys.executable, 'adapter.py'], env=env)
+    for _ in range(120):
+        try: socket.create_connection(('localhost', port), timeout=0.5).close(); break
+        except OSError: time.sleep(0.5)
+    return pr
+MOCK['mode'] = 'ok'; nseen = len(MOCK['seen'])
+p = start_mint(8135, tempfile.mktemp(), None)
+try: check(post_mint(8135, 'admin-synth')[0] == 404, 'mint is off by default (CALL_MINT unset): 404 even for the operator')
+finally: p.terminate(); p.wait()
+for nm, kw in (('no secret', dict(secret='')), ('no private key', dict(key=''))):
+    p = start_mint(8135, tempfile.mktemp(), '1', **kw)
+    try: check(post_mint(8135, 'admin-synth')[0] == 404, 'mint refuses when the call route is not fully configured (%s)' % nm)
+    finally: p.terminate(); p.wait()
+p = start_mint(8135, tempfile.mktemp(), '1')
+try:
+    check(post_mint(8135)[0] == 401 and post_mint(8135, 'wrong')[0] == 401, 'mint without the operator token is refused (401)')
+    s, r = post_mint(8135, 'admin-synth', b'{"ttl_seconds": 99999}'); check(s == 200 and r['expires_in'] == 900 and r['path'].startswith('/call?t=') and SECRET not in json.dumps(r), 'operator mint works, ttl is capped at 900 s, the signing secret is never returned')
+    tk = r['path'].split('t=')[1]; check(page(8135, tk) == 200, 'minted link opens the page (no provider call yet)')
+    check(len(MOCK['seen']) == nseen, 'minting and opening placed no provider request')
+    s, c = claim(8135, tk); check(s == 200 and c.get('webCallUrl'), 'minted link claims once (mock provider)')
+    check(claim(8135, tk)[0] == 403, 'minted link cannot be claimed twice')
+    s3, r3 = post_mint(8135, 'admin-synth'); tk3 = r3['path'].split('t=')[1]; check(claim(8135, tk3)[0] == 403 and len(MOCK['seen']) == nseen + 1, 'DEFAULT cap is ONE claim in total: a second, freshly minted link is refused and no second provider request is made')
+    s, r2 = post_mint(8135, 'admin-synth', b'{"ttl_seconds": 1}'); check(s == 200 and r2['expires_in'] == 60, 'ttl has a 60 s floor')
+finally: p.terminate(); p.wait()
+# operator-only read-only check: key and limits, no claim, no create
+p = start_mint(8136, tempfile.mktemp(), None); nseen = len(MOCK['seen']); MOCK['mode'] = 'ok'
+try:
+    check(post_mint(8136)[0] == 401, 'check endpoint needs the operator token')
+    import urllib.request as _u
+    def pc(tok):
+        r = _u.Request('http://localhost:8136/call/check', b'{}', {'X-Adapter-Token': tok})
+        with _u.urlopen(r) as x: return x.status, json.loads(x.read())
+    s, r = pc('admin-synth'); check(s == 200 and r['key_accepted'] is True and r['limits_ok'] is True and r['maxDurationSeconds'] == 120 and 'sk-synthetic' not in json.dumps(r), 'check reports key accepted and 120/20 without returning the key')
+    MOCK['mode'] = 'badcap'; s, r = pc('admin-synth'); check(r['limits_ok'] is False and r['maxDurationSeconds'] == 600, 'check reports changed limits')
+    MOCK['mode'] = 'ok'; check(len(MOCK['seen']) == nseen, 'check made no create request and spent no claim')
+finally: p.terminate(); p.wait()
+import threading
+# default cap of one, concurrent: 8 distinct signed links raced on one server, exactly one provider create request
+MOCK['mode'] = 'ok'; p = start_mint(8137, tempfile.mktemp(), None); n0 = len(MOCK['seen']); res = []
+try:
+    toks = [tok(700 + k) for k in range(8)]
+    def go(k): res.append(claim(8137, toks[k])[0])
+    ths = [threading.Thread(target=go, args=(k,)) for k in range(8)]; [x.start() for x in ths]; [x.join() for x in ths]
+    check(sorted(res) == [200] + [403] * 7 and len(MOCK['seen']) == n0 + 1, 'default cap one: 8 concurrent links, exactly 1 claimed and exactly 1 provider create request')
+finally: p.terminate(); p.wait()
+# concurrency: many different tokens racing on separate connections must pass the cap of 3 exactly, every round
+import threading
+sys.path.insert(0, '.'); import ledger_core as L
+def race(mk, rounds=5, threads=10):
+    for r in range(rounds):
+        c0 = mk(); c0.execute('DELETE FROM call_claims'); c0.commit()
+        res = []; barrier = threading.Barrier(threads)
+        def w(k):
+            c = mk(); barrier.wait(); res.append(L.claim_call(c, 'tok-%d-%d' % (r, k), 3, 'now'))
+        ts = [threading.Thread(target=w, args=(k,)) for k in range(threads)]
+        [x.start() for x in ts]; [x.join() for x in ts]
+        check(res.count(True) == 3 and len(res) == threads, 'round %d: %d distinct tokens raced, exactly 3 claimed' % (r, threads))
+        c = mk(); c.execute('DELETE FROM call_claims'); c.commit()
+# farmer-bound minted links: the operator can bind one link to a real farmer; that web call reaches the private ledger only after the spoken authenticator code, and unbound links stay on the public SAMPLE farmer
+import base64 as _b64
+def post_dash(port, op, body, key):
+    r = urllib.request.Request(f'http://localhost:{port}/dash/{op}', json.dumps(body).encode(), {'Content-Type': 'application/json', 'X-Dashboard-Key': key})
+    try:
+        with urllib.request.urlopen(r) as x: return x.status, json.loads(x.read())
+    except urllib.error.HTTPError as e: return e.code, json.loads(e.read() or b'{}')
+def post_vapi(port, body):
+    r = urllib.request.Request(f'http://localhost:{port}/vapi', json.dumps(body).encode(), {'Content-Type': 'application/json', 'X-Adapter-Token': 'admin-synth'})
+    with urllib.request.urlopen(r) as x: return json.loads(x.read())
+def tool_body(cid, calls):
+    return {'message': {'type': 'tool-calls', 'timestamp': int(time.time() * 1000), 'call': {'id': cid, 'type': 'webCall'}, 'toolCallList': [{'id': i, 'function': f} for i, f in calls]}}
+MOCK['mode'] = 'ok'; os.environ['TOTP_KEY'] = 'seal-synth-key'; os.environ['CALL_MAX'] = '3'
+db8 = tempfile.mktemp(); p = start_mint(8138, db8, '1')
+try:
+    ph = '+919000000099'
+    dkey = hmac.new(b'admin-synth', ('dash:' + ph).encode(), hashlib.sha256).hexdigest()[:32]
+    s, r = post_dash(8138, 'totp/enroll', {'phone': ph}, dkey); check(s == 200 and r.get('seed'), 'farmer enrolls an authenticator through the dashboard route')
+    seed = r['seed']
+    s, r = post_dash(8138, 'totp/confirm', {'phone': ph, 'code': L.totp_code(_b64.b32decode(seed), int(time.time()) // 30)}, dkey); check(s == 200 and r.get('enrolled') is True, 'enrollment confirmed with a valid code')
+    check(post_mint(8138, 'admin-synth', json.dumps({'phone': '123'}).encode())[0] == 400 and post_mint(8138, 'admin-synth', json.dumps({'phone': '+910000000000'}).encode())[0] == 400, 'a bound mint refuses a malformed number and the demo id')
+    s, r = post_mint(8138, 'admin-synth', json.dumps({'phone': ph}).encode()); check(s == 200 and r.get('farmer') == ph, 'operator mints a link bound to the real farmer')
+    tk = r['path'].split('t=')[1]; s, c = claim(8138, tk); check(s == 200 and c.get('scope') == 'private' and c.get('id'), 'bound link claims once and reports private scope')
+    cid = c['id']
+    r = post_vapi(8138, tool_body(cid, [('a', {'name': 'get_balance', 'arguments': {}})]))
+    check('6 digit code' in r['results'][0].get('result', ''), 'private web call is gated: balance first asks for the spoken authenticator code')
+    r = post_vapi(8138, tool_body(cid, [('b', {'name': 'verify_code', 'arguments': {'code': '000000'}})]))
+    check('did not work' in r['results'][0].get('result', ''), 'a wrong spoken code is rejected')
+    r = post_vapi(8138, tool_body(cid, [('c', {'name': 'verify_code', 'arguments': {'code': L.totp_code(_b64.b32decode(seed), int(time.time()) // 30 + 1)}})]))  # next step: the enroll-confirm already spent the current one (one-step anti-replay)
+    check(r['results'][0].get('result') == 'Verified.', 'the correct spoken code verifies this one call')
+    r = post_vapi(8138, tool_body(cid, [('d', {'name': 'record_entry', 'arguments': {'type': 'sale', 'item': 'onion', 'quantity': 50, 'unit': 'kg', 'amount_inr': 900, 'utterance': 'sold 50 kg onion for 900'}})]))
+    r = post_vapi(8138, tool_body(cid, [('e', {'name': 'confirm_reply', 'arguments': {'utterance': 'yes'}})]))
+    check('900' in r['results'][0].get('result', ''), 'verified private call records and confirms a sale')
+    con = L.connect() if _sc else L.connect(db8)
+    rows = con.execute("SELECT f.phone, t.amount_paise FROM farmers f JOIN transactions t ON t.farmer_id = f.id").fetchall()
+    check(any(x['phone'] == ph and x['amount_paise'] == 90000 for x in rows), 'the sale landed on the REAL farmer ledger')
+    check(not any(x['phone'] == '+910000000000' for x in rows), 'the sample farmer ledger is untouched by the private call')
+    r = post_vapi(8138, tool_body('call-unbound-1', [('f', {'name': 'get_balance', 'arguments': {}})]))
+    check('6 digit code' not in r['results'][0].get('result', ''), 'an unbound web call is not gated and stays on the public sample farmer')
+    n0 = len(MOCK['seen'])
+    s, r = post_mint(8138, 'admin-synth', json.dumps({'phone': '+919000000098'}).encode())
+    check(s == 409, 'minting a bound link for a farmer with no authenticator is refused (409), no unusable link handed out')
+    con2 = L.connect() if _sc else L.connect(db8)
+    L.bind_call_link(con2, tok(801, 'deadbeef'), '+919000000098', 'now')  # defense in depth: a binding that exists anyway (e.g. unenrolled later) must still fail closed
+    s, r = claim(8138, tok(801, 'deadbeef'))
+    check(s == 409 and len(MOCK['seen']) == n0, 'claim of a bound link for an unenrolled farmer is rejected BEFORE any provider create (no billed unusable call)')
+finally:
+    p.terminate(); p.wait(); os.environ.pop('TOTP_KEY', None); os.environ.pop('CALL_MAX', None)
+# ---- outage injection: a failed read/write or lost commit ack must never be labelled "unused" unless a durable check proves it, and the provider is never called on that path
+ffile = tempfile.mktemp(); os.environ['KS_FAULT_FILE'] = ffile; MOCK['mode'] = 'ok'
+def setf(v): open(ffile, 'w').write(v)
+dbo = tempfile.mktemp(); po = start(8141, dbo)
+try:
+    n0 = len(MOCK['seen']); ta, tb, tc, td, te = tok(400), tok(401), tok(402), tok(403), tok(404)
+    setf('before_claim'); s, r = claim(8141, ta)
+    check(s == 503 and r.get('used') is False and len(MOCK['seen']) == n0, 'outage BEFORE claim, durable check proves unused: 503 link-not-used, no provider request')
+    setf(''); s, r = claim(8141, ta)
+    check(s == 200 and len(MOCK['seen']) == n0 + 1, 'that link really was unused: it claims fine afterwards, exactly one provider request')
+    n1 = len(MOCK['seen'])
+    setf('lost_commit'); s, r = claim(8141, tb)
+    check(s == 403 and len(MOCK['seen']) == n1, 'lost commit ack but durable check shows the claim exists: treated as used, no provider request (call never started from the uncertain path)')
+    setf(''); check(claim(8141, tb)[0] == 403 and len(MOCK['seen']) == n1, 'and the link stays consumed: no replay')
+    setf('lost_commit,recon_down'); s, r = claim(8141, tc)
+    check(s == 502 and r.get('retry') is False and 'used' not in r and len(MOCK['seen']) == n1, 'lost commit and durable check also down: uncertain 502, never "not used", no provider request')
+    setf('before_claim,recon_down'); s, r = claim(8141, td)
+    check(s == 502 and r.get('used') is not False and len(MOCK['seen']) == n1, 'failed read with reconciliation down is NOT labelled unused')
+    po.terminate(); po.wait(); po = start(8141, tempfile.mktemp())  # fresh db: the cap of 3 is already used up above
+    setf('after_claim'); s, r = claim(8141, te)
+    check(s == 502 and r.get('retry') is False and len(MOCK['seen']) == n1, 'error after a durable claim: 502 do-not-retry, no provider request')
+    setf(''); check(claim(8141, te)[0] == 403 and len(MOCK['seen']) == n1, 'post-claim error link is consumed, never auto-retried')
+finally: po.terminate(); po.wait(); os.environ.pop('KS_FAULT_FILE', None)
+# ---- issuance audit + page outage
+import sqlite3 as _sq
+if not _sc:
+    mdb = tempfile.mktemp(); pm = start_mint(8142, mdb, '1')
+    try:
+        s, r = post_mint(8142, 'admin-synth'); lk = r.get('path', ''); tk = lk.split('t=')[-1]
+        check(s == 200 and tk, 'mint still works')
+        rows = _sq.connect(mdb).execute('SELECT token_hash,ttl_seconds,bound FROM call_mints').fetchall()
+        check(len(rows) == 1 and tk not in rows[0][0] and len(rows[0][0]) >= 16 and rows[0][1] == 600, 'one durable audit row per mint, hash only, never the token itself')
+        post_mint(8142, 'admin-synth'); check(len(_sq.connect(mdb).execute('SELECT 1 FROM call_mints').fetchall()) == 2, 'every issuance leaves a row')
+        open(ffile, 'w').write('page_down'); os.environ['KS_FAULT_FILE'] = ffile
+    finally: pm.terminate(); pm.wait()
+    os.environ['KS_FAULT_FILE'] = ffile; open(ffile, 'w').write('page_down')
+    pg = start_mint(8143, tempfile.mktemp(), '1')
+    try:
+        s, ct, bd = page_full(8143, tok(500))
+        check(s == 503 and ct.startswith('text/html') and 'Nothing was started' in bd and 'expired' not in bd.lower(), 'database failure on the call page: styled 503, never labelled expired or used')
+    finally: pg.terminate(); pg.wait(); os.environ.pop('KS_FAULT_FILE', None)
+if _sc:
+    L.connect()  # tables exist before the race, as after startup
+    try: race(lambda: L.connect())
+    finally: _adm.execute('DROP SCHEMA %s CASCADE' % _sc)
+else:
+    path = tempfile.mktemp(); L.connect(path)
+    def mk2(): return L.connect(path)
+    race(mk2)
+
+# confirmation language regression: production respond_to_confirmation across English / Hindi / Malayalam (text only; proves the logic, not audio)
+import ledger_core as _L, datetime as _dt
+def _conf(u):
+    d = _L.connect(':memory:'); f = _L.get_or_create_farmer(d, '+911234567890')
+    _L.make_draft(d, f, 'c1', {'type': 'sale', 'item': 'onion', 'quantity': 50, 'unit': 'kg', 'amount_inr': 900}, 'sold 50 kg onion 900', _dt.date(2026, 11, 27))
+    r = _L.respond_to_confirmation(d, f, 'c1', u); say = r.get('say', '')
+    return 'save' if 'saved' in r else 'drop' if 'not saved' in say else 'corr' if 'Save this' in say else 'ask'
+for _u, _e in [('yes', 'save'), ('ശരി', 'save'), ('അതെ', 'save'), ('ഓക്കേ', 'save'), ('ശരിയാണ്', 'save'), ('हाँ', 'save'), ('हां जी', 'save'), ('ठीक है', 'save'), ('सही', 'save'), ('haan', 'save'),
+               ('no', 'drop'), ('ഇല്ല', 'drop'), ('വേണ്ട', 'drop'), ('नहीं', 'drop'), ('नही', 'drop'), ('mat karo', 'drop'), ("don't save", 'drop'),
+               ('not ok', 'ask'), ('no ok', 'ask'), ('yes 950', 'corr'), ('ശരി 950', 'corr'), ('no 950', 'corr'), ('९५०', 'corr'), ('൯൫൦', 'corr'), ('yes 900', 'save'), ('ഹലോ', 'ask')]:
+    check(_conf(_u) == _e, 'confirm %r -> %s' % (_u, _e))
+
+# multilingual drafts, totals and reminders through the production core (text only)
+def _mk(): 
+    d = _L.connect(':memory:'); return d, _L.get_or_create_farmer(d, '+911234567890')
+_T = _dt.date(2026, 11, 27)
+for _tr, _ex, _okk in [('50 kg ഉള്ളി 900 രൂപയ്ക്ക് വിറ്റു', {'type': 'sale', 'item': 'ഉള്ളി', 'quantity': 50, 'unit': 'kg', 'amount_inr': 900}, True),
+                       ('मैंने 50 किलो प्याज 900 रुपये में बेचा', {'type': 'sale', 'item': 'प्याज', 'quantity': 50, 'unit': 'kg', 'amount_inr': 900}, True),
+                       ('मैंने ५० किलो प्याज ९०० रुपये में बेचा', {'type': 'sale', 'item': 'प्याज', 'quantity': 50, 'unit': 'kg', 'amount_inr': 900}, True),
+                       ('൫൦ കിലോ ഉള്ളി ൯൦൦ രൂപ', {'type': 'sale', 'item': 'ഉള്ളി', 'quantity': 50, 'unit': 'kg', 'amount_inr': 900}, True),
+                       ('bought fertiliser for 450.50', {'type': 'expense', 'item': 'fertiliser', 'amount_inr': 450.5}, True),
+                       ('sold for 1,200 rupees', {'type': 'sale', 'item': 'rice', 'amount_inr': 1200}, True),
+                       ('sold rice for 500', {'type': 'sale', 'item': 'rice', 'amount_inr': 900}, False)]:
+    _d, _f = _mk(); check(bool(_L.make_draft(_d, _f, 'c', _ex, _tr, _T).get('ok')) == _okk, 'draft grounding %r -> %s' % (_tr[:28], _okk))
+_d, _f = _mk()
+for _i, (_tr, _ex, _reply) in enumerate([('sold onion 900', {'type': 'sale', 'item': 'onion', 'amount_inr': 900}, 'yes'),
+                                         ('ഉള്ളി 1000 രൂപയ്ക്ക് വിറ്റു', {'type': 'sale', 'item': 'ഉള്ളി', 'amount_inr': 1000}, 'ശരി 1100'),
+                                         ('खाद 300 रुपये का खर्च', {'type': 'expense', 'item': 'खाद', 'amount_inr': 300}, 'हाँ'),
+                                         ('sold rice 700', {'type': 'sale', 'item': 'rice', 'amount_inr': 700}, 'no')]):
+    _L.make_draft(_d, _f, 'k%d' % _i, _ex, _tr, _T); _L.respond_to_confirmation(_d, _f, 'k%d' % _i, _reply)
+    if _i == 1: _L.respond_to_confirmation(_d, _f, 'k1', 'yes')  # the corrected 1100 draft is confirmed after the read-back
+_s = _L.summary(_d, _f, '0000-01-01', '9999-12-31')
+check((_s['sales'], _s['expenses'], _s['balance'], _s['count']) == (200000, 30000, 170000, 3), 'totals: 900 + corrected 1100 sold, 300 expense, "no" draft excluded -> Rs 2000 / 300 / 1700 over 3 records')
+check(_L.respond_to_confirmation(_d, _f, 'k0', 'yes').get('handled') is False, 'a repeated yes after save does nothing (no duplicate)')
+_r = _L.make_reminder(_d, _f, 'r1', 'pay labour', '2026-12-01')
+check(_r.get('ok') and _L.list_reminders(_d, _f) == [], 'reminder draft is not listed before confirmation')
+_L.respond_to_confirmation(_d, _f, 'r1', 'ശരി'); check(len(_L.list_reminders(_d, _f)) == 1, 'Malayalam yes saves the reminder')
+_L.make_reminder(_d, _f, 'r2', 'sell wheat', '2026-12-02'); _L.respond_to_confirmation(_d, _f, 'r2', 'नहीं'); check(len(_L.list_reminders(_d, _f)) == 1, 'Hindi no discards the reminder draft')
+_L.make_reminder(_d, _f, 'r3', 'x', '2026-12-03'); _L.respond_to_confirmation(_d, _f, 'r3', 'not ok'); check(len(_L.list_reminders(_d, _f)) == 1, 'ambiguous "not ok" does not save a reminder')
+check(_L.make_reminder(_d, _f, 'r4', 'x', 'next friday').get('ok') is False, 'unparseable reminder date is asked again, not stored')
+
+# spoken-number grounding: number words accepted only when they spell exactly the extracted value
+for _tr, _amt, _okk in [('sold onion for nine hundred rupees', 900, True), ('sold for nine hundred and fifty', 950, True), ('one thousand two hundred rupees', 1200, True), ('two lakh', 200000, True), ('twenty five kg', 25, True),
+                        ('नौ सौ पचास रुपये', 950, True), ('डेढ़ सौ रुपये', 150, True), ('ढाई हज़ार रुपये', 2500, True), ('एक हज़ार दो सौ', 1200, True), ('തൊള്ളായിരം രൂപ', 900, True), ('അഞ്ഞൂറ് രൂപ', 500, True),
+                        ('sold for nine hundred', 950, False), ('नौ सौ', 900.5, False), ('five ten', 15, False), ('hello there', 900, False), ('twenty twenty', 40, False)]:
+    _d, _f = _mk(); check(bool(_L.make_draft(_d, _f, 'c', {'type': 'sale', 'item': 'x', 'amount_inr': _amt}, _tr, _T).get('ok')) == _okk, 'spoken amount %r vs %s -> %s' % (_tr, _amt, _okk))
+for _u, _e in [('no nine hundred fifty', 'corr'), ('नहीं नौ सौ पचास', 'corr'), ('yes nine fifty', 'ask'), ('yes nine hundred fifty', 'corr'), ('no five ten', 'drop')]:
+    check(_conf(_u) == _e, 'word-spoken correction %r -> %s' % (_u, _e))
+print('call claim tests passed:', ok)
