@@ -36,7 +36,18 @@ def route(path, b):
             try: DB.rollback()
             except Exception: pass
             raise
+CALL_LANG = {}  # (phone, call) -> 'hi' / 'ml': a bare "yes" or "no" is answered in the language of the draft it confirms
 def _route(path, b):
+    r = _route0(path, b)
+    if path == '/say' and isinstance(r, dict) and r.get('say'):
+        key = (b.get('phone'), b.get('call_id') or 'nocall'); lg = RI.input_lang(b.get('utterance', ''))
+        if lg: CALL_LANG[key] = lg
+        elif r.get('intent') == 'confirm_reply': lg = CALL_LANG.get(key)
+        else: CALL_LANG.pop(key, None)
+        if len(CALL_LANG) > 500: CALL_LANG.clear()
+        r['say'] = L.localize(r['say'], lg)
+    return r
+def _route0(path, b):
     f = L.get_or_create_farmer(DB, b['phone'], demo=1 if b['phone'] == DEMO else 0); call = b.get('call_id') or 'nocall'
     if path == '/draft': return L.make_draft(DB, f, call, b.get('extraction'), b.get('utterance', ''), today())
     if path == '/respond':
