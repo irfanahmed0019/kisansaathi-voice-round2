@@ -238,6 +238,7 @@ check(_it('kala 40 kilo kakri 500 rupakku vittu') == 'kala kakri', 'item: words 
 check(_it('maine 50 kilo pyaz 900 rupaye mein becha') == 'onion', 'item: Hindi sale line unchanged')
 check(_it('10 kilo kela 100 rupaykku vitt') == 'kela', 'item: "rupaykku" variant stripped')
 check(_RI.parse('मैंने 300 रुपये का खाद खरीदा', False)['extraction']['item'] == 'fertilizer', 'item: Devanagari particle का dropped')
+
 # concurrency: many different tokens racing on separate connections must pass the cap of 3 exactly, every round
 import threading
 sys.path.insert(0, '.'); import ledger_core as L
@@ -413,4 +414,29 @@ check(_L.localize('Saved. For 2026-11-01 to 2026-11-30, sales Rs 4,900, expenses
 check('950 रुपये' in _L.localize('You sold 50 kg onion for Rs 950 on 2026-11-27. Save this? Say yes or no, or say the correct amount.', 'hi'), 'localize: corrected read-back in Hindi')
 check(_RI.input_lang('हाँ') == 'hi' and _RI.input_lang('ശരി') == 'ml' and _RI.input_lang('yes') is None, 'input_lang')
 check(_RI.parse('hello five ten', False)['intent'] == 'other', 'ambiguous number words are not guessed')
+# speech-to-text: the free voice host answers 502 while it wakes; the read-only transcribe call retries instead of failing the farmer
+import base64 as _b64t
+_TRN = {'n': 0, 'fail': 2}
+class _TH(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length', 0))); _TRN['n'] += 1
+        if _TRN['n'] <= _TRN['fail']: self.send_response(502); self.end_headers(); return
+        d = json.dumps({'text': 'I sold fifty kilo onion for nine hundred'}).encode(); self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
+    def log_message(self, *a): pass
+_ths = http.server.ThreadingHTTPServer(('127.0.0.1', 8151), _TH); threading.Thread(target=_ths.serve_forever, daemon=True).start()
+_envt = dict(os.environ, MODE='demo', DB_PATH=tempfile.mktemp(), PORT='8152', TRANSCRIBE_URL='http://127.0.0.1:8151/t', TR_RETRY_WAIT='0.05', FARMER_KEY_HASHES='')
+_pt = subprocess.Popen([sys.executable, 'adapter.py'], env=_envt)
+try:
+    for _ in range(120):
+        try: socket.create_connection(('127.0.0.1', 8152), 0.2).close(); break
+        except OSError: time.sleep(0.1)
+    _aud = _b64t.b64encode(b'x' * 2000).decode()
+    s, r = post_dash(8152, 'transcribe', {'audio': _aud, 'lang': 'en'}, 'x')
+    check(s == 200 and 'onion' in r.get('text', '') and _TRN['n'] == 3, 'transcribe retries a waking voice host (502, 502, then 200) instead of failing')
+    _TRN['n'] = 0; _TRN['fail'] = 99
+    s, r = post_dash(8152, 'transcribe', {'audio': _aud, 'lang': 'en'}, 'x')
+    check(s == 502 and _TRN['n'] == 3 and 'type' in r.get('error', ''), 'a voice host that stays down gives up after 3 tries with a type-instead message')
+finally:
+    _pt.terminate(); _pt.wait(); _ths.shutdown()
+
 print('call claim tests passed:', ok)
