@@ -36,6 +36,7 @@ jobs:
           google-chrome --headless=new --no-sandbox --disable-gpu --window-size=390,844 --virtual-time-budget=8000 --screenshot=docker-main-mobile.png http://localhost:8090/
           test -s docker-main-mobile.png
           google-chrome --headless=new --no-sandbox --disable-gpu --virtual-time-budget=8000 --dump-dom http://localhost:8090/ > dom.html
+          curl -sf http://localhost:8090/vendor/react.production.min.js | head -c 100 | grep -q React
           grep -q "Namaskaram" dom.html
           grep -q "3 saved records" dom.html
           grep -q "Rs 4,000" dom.html
