@@ -210,6 +210,24 @@ try:
     check((s_a, s_b, s_c) == (200, 403, 403) and len(MOCK['seen']) == n0 + 1, 'CALL_MAX=9 clamps to 4: with 3 prior claims exactly one more claim and one provider create request, then refused')
 finally: p.terminate(); p.wait()
 _c4 = _L4.connect(_d4); check(_c4.execute('SELECT COUNT(*) FROM call_claims').fetchone()[0] == 4, 'cap-4: history kept, 4 lifetime claims total')
+# web-call credential: with VAPI_ORG_ID set the create request carries a short-lived PUBLIC JWT (not the raw key); the read-only assistant check still uses the key
+import base64 as _b64j
+_ORG = '11111111-2222-4333-8444-555555555555'; os.environ['VAPI_ORG_ID'] = _ORG
+_dj = tempfile.mktemp(); p = start(8144, _dj, '1')
+try:
+    MOCK['mode'] = 'ok'; n0 = len(MOCK['seen']); g0 = len(MOCK.get('gets', []))
+    s_j = claim(8144, tok(950))[0]
+    check(s_j == 200 and len(MOCK['seen']) == n0 + 1, 'jwt variant: link still claims once and creates once')
+    _rq = MOCK['seen'][-1]; _au = _rq['auth']; _tk = _au.split(' ', 1)[1]; _h, _p, _s = _tk.split('.')
+    _dec = lambda x: json.loads(_b64j.urlsafe_b64decode(x + '=' * (-len(x) % 4)))
+    check(_rq['path'] == '/call/web' and _rq['body'] == {'assistantId': 'c36937f5-e771-49f7-853b-65acca5f351e'}, 'jwt variant: POST /call/web with only assistantId')
+    check(_au.startswith('Bearer ') and 'sk-synthetic' not in _au and _dec(_h) == {'alg': 'HS256', 'typ': 'JWT'}, 'jwt variant: bearer is an HS256 JWT, never the raw key')
+    _good = _b64j.urlsafe_b64encode(hmac.new(b'sk-synthetic', (_h + '.' + _p).encode(), hashlib.sha256).digest()).rstrip(b'=').decode()
+    check(hmac.compare_digest(_s, _good), 'jwt variant: signature verifies with the private key as secret')
+    _c = _dec(_p)
+    check(_c['orgId'] == _ORG and _c['token'] == {'tag': 'public', 'restrictions': {'allowedAssistantIds': ['c36937f5-e771-49f7-853b-65acca5f351e']}} and 0 < _c['exp'] - time.time() <= 300, 'jwt variant: orgId, public tag, one assistant, exp within 5 minutes')
+    check(MOCK['gets'][-1]['auth'] == 'Bearer sk-synthetic' and len(MOCK['gets']) > g0, 'jwt variant: read-only assistant limit check still uses the key, not the JWT')
+finally: p.terminate(); p.wait(); os.environ.pop('VAPI_ORG_ID', None)
 # concurrency: many different tokens racing on separate connections must pass the cap of 3 exactly, every round
 import threading
 sys.path.insert(0, '.'); import ledger_core as L
