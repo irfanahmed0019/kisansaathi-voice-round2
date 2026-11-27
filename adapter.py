@@ -164,6 +164,7 @@ def vapi_route(body):
     return {'results': out}
 DASH_OPS = {'/totp/status', '/totp/enroll', '/totp/confirm', '/schemes', '/reminders', '/reminders/add', '/reminders/delete', '/summary', '/records', '/delete', '/say', '/demo/reset', '/transcribe', '/voicewarm'}
 TR_URL = os.environ.get('TRANSCRIBE_URL', 'https://kisansaathi-voice-demo.onrender.com/api/transcribe'); TR_LOG = []; TR_STATE = {}
+TR_SHORT_OK = {'yes', 'yeah', 'yep', 'no', 'nope', 'haan', 'han', 'ha', 'haa', 'na', 'nahi', 'nahin', 'sari', 'athe', 'alla', 'अरे नहीं', 'हाँ', 'हां', 'हा', 'नहीं', 'नही', 'सही', 'ना', 'ശരി', 'അതെ', 'അല്ല', 'ഇല്ല', 'വേണ്ട'}
 TR_JUNK = {'you', 'thank you', 'thanks', 'thanks for watching', 'thank you for watching', 'bye', 'okay', 'ok', 'uh', 'um', 'hmm', 'mm', 'subscribe', 'please subscribe'}
 def transcribe(b):
     """Speech to text DRAFT only. Forwards short audio to the free Groq-backed voice service, returns text for the user to check. Never saves anything."""
@@ -191,6 +192,7 @@ def transcribe(b):
             return 502, {'error': 'Speech service did not answer. Please try again in a few seconds, or type.'}
     t = ' '.join((j.get('text') or '').split())[:300]
     core = re.sub(r'[^\w]+', ' ', t.lower(), flags=re.U).strip()
+    if t.lower().strip(' .,!?।\u0964') in TR_SHORT_OK: return 200, {'text': t, 'draft_only': True}  # a spoken yes or no is the whole confirmation step; the length filter must not eat it
     if len(core) <= 3 or core in TR_JUNK: return 200, {'error': 'No clear speech heard. Please try again or type.'}
     return 200, {'text': t, 'draft_only': True}
 try: FARMER_KEYS = json.loads(os.environ.get('FARMER_KEY_HASHES', '') or '{}')  # {phone: sha256(key)}; hashes only, the key itself is held by the farmer
