@@ -26,6 +26,11 @@ _UNIT = r'(kg|kilo|kilogram|quintal|ton|litre|ലിറ്റർ|കിലോ|�
 _UNITMAP = {'kilos': 'kg', 'kilograms': 'kg', 'kilo': 'kg', 'kilogram': 'kg', 'കിലോ': 'kg', 'किलो': 'kg', 'ലിറ്റർ': 'litre'}
 _ITEMMAP = {'ulli': 'onion', 'ഉള്ളി': 'onion', 'thakkali': 'tomato', 'tomato': 'tomato', 'തക്കാളി': 'tomato', 'urulakizhangu': 'potato', 'ഉരുളക്കിഴങ്ങ്': 'potato', 'प्याज': 'onion', 'टमाटर': 'tomato', 'आलू': 'potato', 'खाद': 'fertilizer', 'pyaaz': 'onion', 'pyaz': 'onion', 'tamatar': 'tomato', 'aloo': 'potato', 'khaad': 'fertilizer'}
 
+def is_malayalam_input(utt):
+    """True only for Malayalam script or Manglish sale verbs. Hindi (Devanagari or romanised) is not Malayalam, so it must not get the Malayalam read-back."""
+    t = (utt or '').lower()
+    return bool(re.search(r'[\u0d00-\u0d7f]|vittu|vitt\b|vikkunnu|vilpana', t))
+
 def parse_ml(utt):
     """Fail closed: Manglish or Malayalam-script ledger line. Returns None unless exactly one digit amount and one clear verb."""
     t = re.sub(r'(rupees?|roopa|rs)-?k\b', r'\1', (utt or '').lower().translate(_MLD))
