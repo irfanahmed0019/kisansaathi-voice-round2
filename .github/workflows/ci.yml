@@ -12,6 +12,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install the one optional dependency (authenticator sealing)
+        run: pip install cryptography
       - name: Syntax check
         run: python -m py_compile adapter.py ledger_core.py rules_intent.py
       - name: Regression suite (no network, no paid services, no secrets)
