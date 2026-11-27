@@ -1,6 +1,6 @@
 """HTTP adapter n8n calls. Stdlib only. Env: ADAPTER_TOKEN (required), DB_PATH (default ledger.db), DEMO_PHONE.
 Farmer identity comes from the call's phone number or a demo id, never from model output."""
-import os, json, hmac, hashlib, time, re, threading
+import os, json, hmac, hashlib, time, re, threading, base64
 LOCK = threading.Lock()
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import date, datetime, timezone, timedelta
@@ -254,6 +254,14 @@ def call_link_ok(t):
         good = hmac.new(CALL_SECRET.encode(), ('call:' + exp + '.' + nonce).encode(), hashlib.sha256).hexdigest()[:32]
         return bool(CALL_SECRET) and hmac.compare_digest(sig, good) and int(exp) > time.time()
     except Exception: return False
+VAPI_ORG_ID = os.environ.get('VAPI_ORG_ID', '').strip()
+def vapi_web_bearer():
+    """Credential for POST /call/web. Vapi documents a short-lived PUBLIC JWT (HS256, signed with the private key, claims orgId/exp/token.tag=public/restrictions.allowedAssistantIds) for starting web calls; the raw private key is documented for other endpoints. Signed here on the server per call, 5-minute expiry, limited to the one assistant; it never reaches the browser and is never logged. Without VAPI_ORG_ID (a non-secret UUID) the private key is used as before."""
+    if not (VAPI_ORG_ID and VAPI_PRIVATE_KEY and re.fullmatch(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', VAPI_ORG_ID)): return VAPI_PRIVATE_KEY
+    b = lambda d: base64.urlsafe_b64encode(d).rstrip(b'=')
+    h = b(json.dumps({'alg': 'HS256', 'typ': 'JWT'}, separators=(',', ':')).encode())
+    p = b(json.dumps({'orgId': VAPI_ORG_ID, 'exp': int(time.time()) + 300, 'token': {'tag': 'public', 'restrictions': {'allowedAssistantIds': [CALL_ASSISTANT]}}}, separators=(',', ':')).encode())
+    return (h + b'.' + p + b'.' + b(hmac.new(VAPI_PRIVATE_KEY.encode(), h + b'.' + p, hashlib.sha256).digest())).decode()
 def vapi_create_web_call():
     """Server-created web call: fixed assistant, no overrides, no transient assistant. Returns (ok, payload, no_call_certain): the third value is True only when it is certain the provider created nothing (pre-create refusal or a 4xx rejection), so the caller may release the claim for a retry. Fails closed on any unexpected response; the private key never leaves this function."""
     import urllib.request, urllib.error
@@ -262,7 +270,7 @@ def vapi_create_web_call():
         if asst.get('maxDurationSeconds') != 120 or asst.get('silenceTimeoutSeconds') != 20: return False, 'assistant call limits are not 120 s / 20 s; call refused', True
     except Exception: return False, 'could not verify assistant call limits; call refused', True
     body = json.dumps({'assistantId': CALL_ASSISTANT}).encode()  # POST /call/web: the dedicated web-call endpoint the current Vapi web SDK and dashboard use. POST /call with transport {provider:'daily'} matched the documented CreateCallDto but the live API classified it as outboundPhoneCall and 400-rejected it ("Need Either phoneNumberId Or phoneNumber") on both 2026-11-26 attempts; {type:'web'} was rejected too. /call/web is the proven path (a real Malayalam webCall succeeded through the SDK/dashboard flow on 2026-11-25).
-    req = urllib.request.Request(VAPI_BASE + '/call/web', body, {'Authorization': 'Bearer ' + VAPI_PRIVATE_KEY, 'Content-Type': 'application/json', 'User-Agent': 'KisanSaathi/1.0'})
+    req = urllib.request.Request(VAPI_BASE + '/call/web', body, {'Authorization': 'Bearer ' + vapi_web_bearer(), 'Content-Type': 'application/json', 'User-Agent': 'KisanSaathi/1.0'})
     UNKNOWN = 'outcome unknown: the provider may have created a call. Do not retry; check the Vapi call list first.'
     try:
         with urllib.request.urlopen(req, timeout=15) as x: raw = x.read(200000)
