@@ -1,0 +1,411 @@
+"""HTTP adapter n8n calls. Stdlib only. Env: ADAPTER_TOKEN (required), DB_PATH (default ledger.db), DEMO_PHONE.
+Farmer identity comes from the call's phone number or a demo id, never from model output."""
+import os, json, hmac, hashlib, time, re, threading
+LOCK = threading.Lock()
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from datetime import date, datetime, timezone, timedelta
+import ledger_core as L, rules_intent as RI
+DB = L.connect(os.environ.get('DB_PATH', 'ledger.db')); L.seed_schemes(DB)
+TOKEN = os.environ.get('ADAPTER_TOKEN', '')
+SCHEMES_ON = os.environ.get('SCHEMES_ON') == '1'  # default OFF: scheme answers stay disabled on hosted demo
+SCHEMES_OFF_MSG = 'Scheme answers are switched off in this demo.'
+DEMO = os.environ.get('DEMO_PHONE', '+910000000000')
+MODE = os.environ.get('MODE', 'live')  # 'demo' = isolated demo farmer only; 'live' = real caller identity required; 'hybrid' = public labelled SAMPLE farmer (no key) plus real per-farmer keyed access
+PHONE_RE = re.compile(r'^\+[1-9]\d{7,14}$')
+SEEN = {}  # toolCallId -> (time, result): replay returns the cached result and never re-executes
+def check_phone(p):
+    if MODE == 'demo': return DEMO  # demo mode ignores any supplied identity, one isolated demo farmer
+    if not isinstance(p, str) or not PHONE_RE.match(p) or p == DEMO: raise ValueError('identity')
+    return p
+DASH_SECRET = os.environ.get('DASH_SECRET', '')
+def dash_key(phone): return hmac.new((DASH_SECRET or TOKEN).encode(), ('dash:' + phone).encode(), hashlib.sha256).hexdigest()[:32]
+def today(): return datetime.now(timezone(timedelta(hours=5, minutes=30))).date()  # India Standard Time: the server clock is UTC and would date records after midnight IST as yesterday
+if MODE == 'demo':  # first start of a fresh demo (e.g. docker compose up): labelled sample rows so the main screen is not empty
+    try:
+        _df = L.get_or_create_farmer(DB, DEMO, demo=1)
+        if not DB.execute('SELECT 1 FROM transactions WHERE farmer_id=? LIMIT 1', (_df,)).fetchone(): L.seed_demo(DB, _df, today())
+    except Exception as _e: print('demo seed skipped:', type(_e).__name__, flush=True)
+def route(path, b):
+    with LOCK:
+        try:
+            r = _route(path, b)
+            if path == '/say' and isinstance(r, dict):
+                _f = L.get_or_create_farmer(DB, b['phone'], demo=1 if b['phone'] == DEMO else 0); r['awaiting'] = bool(L._pending(DB, _f, b.get('call_id') or 'nocall'))
+            return r
+        except Exception:
+            try: DB.rollback()
+            except Exception: pass
+            raise
+def _route(path, b):
+    f = L.get_or_create_farmer(DB, b['phone'], demo=1 if b['phone'] == DEMO else 0); call = b.get('call_id') or 'nocall'
+    if path == '/draft': return L.make_draft(DB, f, call, b.get('extraction'), b.get('utterance', ''), today())
+    if path == '/respond':
+        r = L.respond_to_confirmation(DB, f, call, b.get('utterance', '')); return r if r['handled'] else {'handled': False, 'say': 'There is nothing waiting to confirm.'}
+    if path == '/balance': return {'say': L.query_balance(DB, f, b.get('period', 'month'), today())}
+    if path == '/records': return {'records': L.list_records(DB, f)}
+    if path == '/delete': return {'deleted': L.delete_record(DB, f, b.get('record_id', ''))}
+    if path == '/scheme': return {'say': (L.scheme_answer(DB, b.get('scheme', '')) if SCHEMES_ON else SCHEMES_OFF_MSG)}
+    if path == '/reminders': return {'reminders': L.list_reminders(DB, f)}
+    if path == '/reminders/add': return L.add_reminder_saved(DB, f, b.get('message', ''), b.get('when', ''))
+    if path == '/reminders/delete': return {'deleted': L.delete_reminder(DB, f, b.get('reminder_id', ''))}
+    if path == '/reminder': return L.make_reminder(DB, f, call, b.get('message', ''), b.get('when', ''))
+    if path == '/say':  # MOCK intent (rules), then the same tested core
+        waiting = bool(L._pending(DB, f, call)); p = RI.parse(b.get('utterance', ''), waiting); i = p['intent']; u = b.get('utterance', '')
+        if i == 'confirm_reply': r = L.respond_to_confirmation(DB, f, call, u); return {'intent': i, 'say': r.get('say', 'Nothing is waiting to confirm.')}
+        if i in ('ledger_sale', 'ledger_expense'):
+            r = L.make_draft(DB, f, call, p['extraction'], u, today()); s = r.get('say') or r.get('ask')
+            if i == 'ledger_sale' and r.get('draft_id') and RI.parse_ml(u): s = L.readback_ml(p['extraction'])  # Manglish/Malayalam input: PRD sample wording (unverified Malayalam)
+            return {'intent': i, 'say': s}
+        if i == 'query_balance': return {'intent': i, 'say': L.query_balance(DB, f, p['period'], today())}
+        if i == 'scheme_query': return {'intent': i, 'say': (L.scheme_answer(DB, p['scheme']) if SCHEMES_ON else SCHEMES_OFF_MSG)}
+        if i == 'set_reminder':
+            msg, when = RI.reminder_parts(p.get('text', ''), today())
+            if not msg: return {'intent': i, 'say': 'What should I remind you about?'}
+            if not when: return {'intent': i, 'say': 'Which date should I remind you? Say it with the date, for example: remind me to ' + msg + ' on 30 November.'}
+            r = L.make_reminder(DB, f, call, msg, when); return {'intent': i, 'say': r.get('say') or r.get('ask'), 'awaiting': True}
+        return {'intent': 'other', 'say': 'I did not understand. Say a sale, an expense, or ask for your balance.'}
+    if path == '/summary': return L.summary(DB, f, b.get('start', '0000-01-01'), b.get('end', '9999-12-31'))
+    if path == '/demo/reset':
+        if MODE not in ('demo', 'hybrid') or b['phone'] != DEMO: return {'error': 'demo only'}
+        L.seed_demo(DB, f, today()); return {'say': 'Demo data reset.'}
+    return {'error': 'unknown'}
+def _ring():
+    try: return L.Ring(os.environ['TOTP_KEY'], tuple(x for x in [os.environ.get('TOTP_KEY_PREVIOUS', '')] if x)) if os.environ.get('TOTP_KEY') else None
+    except Exception: return None  # library missing or bad key: authenticator codes stay off
+TOTP_KEY = _ring()  # server-side key ring for sealing seeds with AES-GCM; seeds are never stored in clear
+VERIFIED = {}  # (phone, call_id) -> expiry: a call is verified only after a valid code, bound to the caller number and that one call, cleared when the call ends
+VERIFY_SECONDS = 120  # a spoken code verifies one call for at most 2 minutes, then a new code is needed
+def vapi_tool(name, a, phone, call):
+    """Direct Vapi tool-call route (replaces n8n). The model extracts fields; the tested core does confirm/write/sums."""
+    f = L.get_or_create_farmer(DB, phone, demo=1 if phone == DEMO else 0)
+    if not isinstance(a, dict): raise ValueError('args')
+    for k, v in a.items():
+        if k in ('amount_inr', 'quantity') and v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or v > 1e9): raise ValueError('args')
+        if k not in ('amount_inr', 'quantity') and v is not None and (not isinstance(v, str) or len(v) > 500): raise ValueError('args')
+    if name == 'record_entry':
+        if a.get('type') not in ('sale', 'expense'): raise ValueError('args')
+        r = L.make_draft(DB, f, call, {k: a.get(k) for k in ('type', 'item', 'quantity', 'unit', 'amount_inr')}, a.get('utterance', ''), today()); return r.get('say') or r.get('ask') or 'Please repeat.'
+    if name == 'confirm_reply':
+        r = L.respond_to_confirmation(DB, f, call, a.get('utterance', '')); return r.get('say') if r.get('handled') else 'There is nothing waiting to confirm.'
+    if name == 'get_balance': return L.query_balance(DB, f, a.get('period', 'month'), today())
+    if name == 'scheme_info': return (L.scheme_answer(DB, a.get('scheme', '')) if SCHEMES_ON else SCHEMES_OFF_MSG)
+    if name == 'set_reminder': return L.make_reminder(DB, f, call, a.get('message', ''), a.get('when', '')).get('say', 'Reminder saved.')
+    if name == 'delete_record': return 'Deleted.' if L.delete_record(DB, f, a.get('record_id', '')) else 'No such record.'
+    return 'Unknown action.'
+def locked_tool(name, a, phone, call):
+    with LOCK:
+        try: return vapi_tool(name, a, phone, call)
+        except Exception:
+            try: DB.rollback()
+            except Exception: pass
+            raise
+def vapi_route(body):
+    m = body.get('message', {})
+    if m.get('type') == 'end-of-call-report':  # clear the verification when the call ends
+        cid = (m.get('call') or {}).get('id')
+        for k in [k for k in VERIFIED if k[1] == cid]: del VERIFIED[k]
+        return {}
+    if m.get('type') != 'tool-calls': return {}
+    ts = m.get('timestamp')
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and abs(time.time() * 1000 - ts) > 600000: return {'error': 'stale'}  # Vapi docs show ms epoch; absent or other formats fall back to the replay cache
+    c = m.get('call', {}); call = c.get('id') or 'nocall'
+    num = (c.get('customer') or {}).get('number')
+    if MODE == 'hybrid' and not num and c.get('type') == 'webCall' and call != 'nocall':  # an operator-minted link can be bound to one real farmer: identity comes from the server-side claim record, never from the browser or the model
+        with LOCK:
+            try: num = L.farmer_for_call(DB, call)
+            except Exception: num = None
+    web = MODE == 'hybrid' and not num and c.get('type') == 'webCall'  # browser web call has no caller number: public SAMPLE farmer only, never a real ledger
+    gated = False
+    if MODE == 'hybrid' and num and not os.environ.get('ALLOW_CALLERID_ONLY_UNSAFE'):  # caller ID alone is spoofable: a real caller needs an enrolled authenticator code, spoken on this call
+        try:
+            with LOCK: enrolled = TOTP_KEY is not None and L.totp_enrolled(DB, check_phone(num))
+        except Exception: enrolled = False
+        if enrolled: gated = True
+        else: num = None; web = False
+    try: phone = DEMO if web else check_phone(num or (DEMO if MODE == 'demo' else None))
+    except ValueError: return {'results': [{'toolCallId': t.get('id'), 'error': 'identity'} for t in m.get('toolCallList', [])]}
+    now = time.time()
+    for k in [k for k, v in SEEN.items() if now - v[0] > 900]: del SEEN[k]
+    while len(SEEN) > 2000: del SEEN[min(SEEN, key=lambda k: SEEN[k][0])]
+    out = []
+    for t in m.get('toolCallList', []):
+        fn = t.get('function', {}); tid = t.get('id'); key = (phone, call, tid)
+        if key in SEEN: out.append({'toolCallId': tid, 'result': SEEN[key][1]}); continue
+        if gated:
+            for k in [k for k, v in VERIFIED.items() if v <= now]: del VERIFIED[k]
+            if call == 'nocall': out.append({'toolCallId': tid, 'error': 'identity'}); continue
+            if fn.get('name') == 'verify_code':
+                try:
+                    args = fn.get('arguments') or {}
+                    if isinstance(args, str): args = json.loads(args or '{}')
+                    with LOCK: good = L.totp_check(DB, TOTP_KEY, phone, (args or {}).get('code'), now)
+                except Exception: good = False
+                if good: VERIFIED[(phone, call)] = now + VERIFY_SECONDS
+                out.append({'toolCallId': tid, 'result': 'Verified.' if good else 'That code did not work. Please say the current 6 digit code.'}); continue
+            if fn.get('name') != 'scheme_info' and VERIFIED.get((phone, call), 0) <= now:
+                out.append({'toolCallId': tid, 'result': 'Please say the 6 digit code from your authenticator app first.'}); continue
+        try:
+            args = fn.get('arguments') or {}
+            if isinstance(args, str): args = json.loads(args or '{}')
+            r = ' '.join(str(locked_tool(fn.get('name'), args, phone, call)).split()); SEEN[key] = (now, r); out.append({'toolCallId': tid, 'result': r})
+        except Exception as e: out.append({'toolCallId': tid, 'error': type(e).__name__})
+    return {'results': out}
+DASH_OPS = {'/totp/status', '/totp/enroll', '/totp/confirm', '/schemes', '/reminders', '/reminders/add', '/reminders/delete', '/summary', '/records', '/delete', '/say', '/demo/reset', '/transcribe', '/voicewarm'}
+TR_URL = os.environ.get('TRANSCRIBE_URL', 'https://kisansaathi-voice-demo.onrender.com/api/transcribe'); TR_LOG = []; TR_STATE = {}
+TR_JUNK = {'you', 'thank you', 'thanks', 'thanks for watching', 'thank you for watching', 'bye', 'okay', 'ok', 'uh', 'um', 'hmm', 'mm', 'subscribe', 'please subscribe'}
+def transcribe(b):
+    """Speech to text DRAFT only. Forwards short audio to the free Groq-backed voice service, returns text for the user to check. Never saves anything."""
+    import base64, urllib.request, urllib.error
+    now = time.time(); TR_LOG[:] = [t for t in TR_LOG if now - t < 86400]
+    if len(TR_LOG) >= 60 or sum(1 for t in TR_LOG if now - t < 60) >= 6: return 429, {'error': 'Voice limit reached for now. Please type instead.'}
+    try: data = base64.b64decode(b.get('audio', ''), validate=True)
+    except Exception: return 400, {'error': 'Bad audio.'}
+    if len(data) < 1000 or len(data) > 1200000: return 400, {'error': 'No clear audio. Please try again.'}
+    lang = b.get('lang') if b.get('lang') in ('ml', 'en', 'hi') else 'ml'
+    bd = '----ks' + os.urandom(8).hex(); mime = str(b.get('mime', 'audio/webm'))[:40]
+    pre = ('--%s\r\nContent-Disposition: form-data; name="lang"\r\n\r\n%s\r\n--%s\r\nContent-Disposition: form-data; name="audio"; filename="a.webm"\r\nContent-Type: %s\r\n\r\n' % (bd, lang, bd, mime)).encode()
+    req = urllib.request.Request(TR_URL, pre + data + ('\r\n--%s--\r\n' % bd).encode(), {'Content-Type': 'multipart/form-data; boundary=' + bd})
+    TR_LOG.append(now)
+    j = None
+    try: j = json.loads(urllib.request.urlopen(req, timeout=50).read()); TR_STATE['ok'] = time.time()
+    except urllib.error.HTTPError as e:
+        if e.code == 429: return 429, {'error': 'Voice service is busy. Please wait a minute, or type.'}
+        return 502, {'error': 'Speech service failed (%s). Please try again in a few seconds, or type.' % e.code}  # no retry: delivery is ambiguous
+    except Exception: return 502, {'error': 'Speech service did not answer. Please try again in a few seconds, or type.'}
+    t = ' '.join((j.get('text') or '').split())[:300]
+    core = re.sub(r'[^\w]+', ' ', t.lower(), flags=re.U).strip()
+    if len(core) <= 3 or core in TR_JUNK: return 200, {'error': 'No clear speech heard. Please try again or type.'}
+    return 200, {'text': t, 'draft_only': True}
+try: FARMER_KEYS = json.loads(os.environ.get('FARMER_KEY_HASHES', '') or '{}')  # {phone: sha256(key)}; hashes only, the key itself is held by the farmer
+except Exception: FARMER_KEYS = {}
+def key_ok(phone, hdr):
+    hdr = hdr or ''
+    if hmac.compare_digest(hdr, dash_key(phone)): return True
+    h = FARMER_KEYS.get(phone)
+    return bool(h) and hmac.compare_digest(hashlib.sha256(hdr.encode()).hexdigest(), str(h))
+def dash_route(op, b, hdr):
+    """Browser route. No backend secret in the client: demo mode pins to the demo farmer, live mode needs the per-farmer key."""
+    if op not in DASH_OPS: return 404, {'error': 'not found'}
+    if op == '/schemes':  # public reference data, no farmer identity, no ledger access
+        if not SCHEMES_ON: return 200, {'schemes': [], 'note': 'Scheme answers are switched off.'}
+        rows = DB.execute('SELECT id,name,benefit,eligibility,source_url,verified_date,scope_note FROM schemes ORDER BY id').fetchall()
+        return 200, {'schemes': [dict(r) for r in rows]}
+    sample = MODE == 'demo' or (MODE == 'hybrid' and not hdr)  # sample farmer only: no key means public sample data, never a real farmer
+    phone = DEMO if sample else check_phone(b.get('phone'))
+    if not sample and not key_ok(phone, hdr): return 401, {'error': 'unauthorized'}
+    if op.startswith('/totp/'):
+        if sample: return 403, {'error': 'Sign in with your farmer key first.'}
+        if TOTP_KEY is None: return 503, {'error': 'Authenticator codes are not configured on this server.'}
+        with LOCK:
+            try:
+                if op == '/totp/status': return 200, {'enrolled': L.totp_enrolled(DB, phone)}
+                if op == '/totp/enroll':
+                    seed = L.totp_enroll_start(DB, TOTP_KEY, phone)
+                    return 200, {'seed': seed, 'uri': 'otpauth://totp/KisanSaathi:%s?secret=%s&issuer=KisanSaathi&digits=6&period=30' % (phone, seed), 'note': 'Shown once. Add it to an authenticator app, then confirm with a code.'}
+                if op == '/totp/confirm': return 200, {'enrolled': L.totp_check(DB, TOTP_KEY, phone, b.get('code'), want_enrolled=False)}
+            except Exception:
+                try: DB.rollback()
+                except Exception: pass
+                return 500, {'error': 'failed'}
+    if op == '/demo/reset' and not sample: return 403, {'error': 'demo only'}
+    if op == '/voicewarm':  # wake the free voice host while the user is still speaking; GET only, no audio, no side effects
+        import urllib.request
+        if time.time() - TR_STATE.get('warm', 0) < 120: return 200, {'warm': 'recent'}
+        TR_STATE['warm'] = time.time()
+        threading.Thread(target=lambda: (lambda: urllib.request.urlopen(TR_URL.rsplit('/api/', 1)[0] + '/', timeout=60).read(1))(), daemon=True).start()
+        return 200, {'warm': 'started'}
+    if op == '/transcribe': return transcribe(b)
+    b = dict(b); b['phone'] = phone; b['call_id'] = ('dash-' + str(b.get('call_id', '')))[:80]
+    res = route(op, b)
+    if isinstance(res, dict): res = dict(res, scope='sample' if sample else 'private')  # server-verified scope: the UI shows signed in only from this, never from a non-empty key
+    return 200, res
+CALL_SECRET = os.environ.get('CALL_SECRET', ''); VAPI_PRIVATE_KEY = os.environ.get('VAPI_PRIVATE_KEY', '')  # server-only: never sent to the browser, never logged. The unrestricted public-key route is removed.
+def _claim_state_fresh(t):  # durable read on a brand-new connection (the shared one may be the broken one); raises if the database is unreachable
+    c = L.connect(os.environ.get('DB_PATH', 'ledger.db'))
+    try: return L.call_claimed(c, t)
+    finally:
+        try: (c.c if hasattr(c, 'c') else c).close()
+        except Exception: pass
+def _fault(name):  # test-only fault injection: inert unless KS_TEST_MODE=1 and KS_FAULT_FILE names this fault
+    if os.environ.get('KS_TEST_MODE') != '1' or not os.environ.get('KS_FAULT_FILE'): return False
+    try: return open(os.environ['KS_FAULT_FILE']).read().strip() == name or name in open(os.environ['KS_FAULT_FILE']).read().split(',')
+    except Exception: return False
+VAPI_BASE = os.environ.get('KS_VAPI_BASE') if os.environ.get('KS_TEST_MODE') == '1' else None; VAPI_BASE = VAPI_BASE or 'https://api.vapi.ai'  # base override works in test mode only
+CALL_ASSISTANT = os.environ.get('CALL_ASSISTANT', 'c36937f5-e771-49f7-853b-65acca5f351e')
+CALL_MAX = max(1, min(3, int(os.environ.get('CALL_MAX', '1') or 1)))  # default 1: ONE claim in total unless the operator sets CALL_MAX (1 to 3). Was 3; # persistent in the database: each signed link works once across restarts, and at most 3 claims in total
+CALL_PAGE = open(os.path.join(os.path.dirname(__file__), 'call_page.html')).read()
+ERR_PAGE = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>KisanSaathi voice test</title><style>body{font-family:system-ui,sans-serif;background:#0f1a14;color:#e9f3ec;margin:0;padding:20px;max-width:560px;margin:auto}h1{font-size:20px}p{font-size:15px;line-height:1.5}</style></head><body><h1>KisanSaathi voice test</h1><p>This link has expired or is no longer available.</p><p>Each link works once. If you already started a call with this link, that call still counts, so do not retry it. Not sure whether your call went through? Check with the person who shared the link before starting another one.</p></body></html>'
+def call_link_ok(t):
+    """Signed single-use link: 'expiry.nonce.signature'. Not the adapter token. Expires on its own. The nonce makes two links minted in the same second distinct."""
+    try:
+        exp, nonce, sig = (t or '').split('.')
+        good = hmac.new(CALL_SECRET.encode(), ('call:' + exp + '.' + nonce).encode(), hashlib.sha256).hexdigest()[:32]
+        return bool(CALL_SECRET) and hmac.compare_digest(sig, good) and int(exp) > time.time()
+    except Exception: return False
+def vapi_create_web_call():
+    """Server-created web call: fixed assistant, no overrides, no transient assistant. Returns (ok, payload, no_call_certain): the third value is True only when it is certain the provider created nothing (pre-create refusal or a 4xx rejection), so the caller may release the claim for a retry. Fails closed on any unexpected response; the private key never leaves this function."""
+    import urllib.request, urllib.error
+    try:  # fail closed unless the saved assistant still carries the 120 s call cap and 20 s silence timeout (read-only GET, no call is created)
+        with urllib.request.urlopen(urllib.request.Request(VAPI_BASE + '/assistant/' + CALL_ASSISTANT, headers={'Authorization': 'Bearer ' + VAPI_PRIVATE_KEY, 'User-Agent': 'KisanSaathi/1.0'}), timeout=15) as x: asst = json.loads(x.read(2000000))
+        if asst.get('maxDurationSeconds') != 120 or asst.get('silenceTimeoutSeconds') != 20: return False, 'assistant call limits are not 120 s / 20 s; call refused', True
+    except Exception: return False, 'could not verify assistant call limits; call refused', True
+    body = json.dumps({'assistantId': CALL_ASSISTANT}).encode()  # POST /call/web: the dedicated web-call endpoint the current Vapi web SDK and dashboard use. POST /call with transport {provider:'daily'} matched the documented CreateCallDto but the live API classified it as outboundPhoneCall and 400-rejected it ("Need Either phoneNumberId Or phoneNumber") on both 2026-11-26 attempts; {type:'web'} was rejected too. /call/web is the proven path (a real Malayalam webCall succeeded through the SDK/dashboard flow on 2026-11-25).
+    req = urllib.request.Request(VAPI_BASE + '/call/web', body, {'Authorization': 'Bearer ' + VAPI_PRIVATE_KEY, 'Content-Type': 'application/json', 'User-Agent': 'KisanSaathi/1.0'})
+    UNKNOWN = 'outcome unknown: the provider may have created a call. Do not retry; check the Vapi call list first.'
+    try:
+        with urllib.request.urlopen(req, timeout=15) as x: raw = x.read(200000)
+    except urllib.error.HTTPError as e:
+        if 400 <= e.code < 500:
+            try: detail = e.read(2000).decode('utf-8', 'replace')[:300]
+            except Exception: detail = ''
+            print('provider rejected web-call create: HTTP %d %s' % (e.code, detail), flush=True)  # server log: exact code, no secrets
+            certain = e.code in (400, 401, 403, 404)  # deterministic validation/auth/not-found rejections only: Vapi creates nothing for these. 408/409/429 and other 4xx stay ambiguous.
+            if certain: return False, 'provider rejected the request (HTTP %d); no call was created' % e.code, True
+            return False, 'provider returned HTTP %d; ' % e.code + UNKNOWN, False
+        print('web-call create failed with HTTP %d after sending; outcome unknown' % e.code, flush=True)
+        return False, UNKNOWN, False  # 5xx: the provider may have acted before failing
+    except Exception as e:
+        print('web-call create send failed (%s); outcome unknown' % type(e).__name__, flush=True)
+        return False, UNKNOWN, False  # timeout or network error after sending: unknown
+    try: j = json.loads(raw)
+    except Exception: return False, UNKNOWN, False
+    if not isinstance(j, dict): return False, UNKNOWN, False
+    url = j.get('webCallUrl') or ((j.get('transport') or {}).get('callUrl')); cid = j.get('id')
+    if not isinstance(url, str) or not isinstance(cid, str): return False, UNKNOWN + ' (response had no call URL or id)', False
+    try:
+        from urllib.parse import urlparse
+        u = urlparse(url); host_ok = u.scheme == 'https' and (u.hostname or '').endswith('.daily.co') and not u.username
+    except Exception: host_ok = False
+    if not host_ok: return False, UNKNOWN + ' (unexpected call URL; call id %s)' % cid[:64], False
+    if j.get('assistantId') not in (None, CALL_ASSISTANT): return False, UNKNOWN + ' (different assistant; call id %s)' % cid[:64], False
+    return True, {'webCallUrl': url, 'id': cid, 'assistant': CALL_ASSISTANT}, False
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/call/ping': return self._send(200, {'ok': True})  # no auth, no state: lets the call page wake a cold free-tier instance and confirm it answers BEFORE the one-use claim is posted
+        if self.path.split('?')[0] == '/call/draft-state':  # read-only structured draft state for the call page: does a draft await confirmation on this Vapi call? Language-neutral (the dialog row only exists for a yes/no draft, never for clarifying questions)
+            qs = (self.path.split('?', 1) + [''])[1]
+            t = (qs.split('t=', 1) + [''])[1].split('&')[0]; cid = (qs.split('call=', 1) + [''])[1].split('&')[0]
+            if not call_link_ok(t) or not cid: return self._send(404, {'error': 'not found'})
+            with LOCK:
+                try: return self._send(200, L.pending_dialog(DB, cid))
+                except Exception: return self._send(200, {'awaiting': False})
+        if self.path.split('?')[0] in ('/', '/dashboard'):
+            d = open(os.path.join(os.path.dirname(__file__), 'dashboard.html'), 'rb').read(); self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
+        elif self.path.split('?')[0] == '/call':
+            t = (self.path.split('t=', 1) + [''])[1].split('&')[0]
+            try:
+                if _fault('page_down'): raise RuntimeError('injected')
+                with LOCK:
+                    used = L.call_claimed(DB, t) if call_link_ok(t) else True
+            except Exception:
+                print('call page: database unavailable', flush=True)
+                d = ('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>KisanSaathi voice</title></head><body style="font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem"><h1>Temporary server problem</h1><p>The server could not check this link just now. Wait about 20 seconds and reload this page. Nothing was started.</p></body></html>').encode()
+                self.send_response(503); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Cache-Control', 'no-store'); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d); return
+            if used or not VAPI_PRIVATE_KEY:
+                d = ERR_PAGE.encode(); self.send_response(404); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Cache-Control', 'no-store'); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d); return
+            d = CALL_PAGE.encode(); self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Cache-Control', 'no-store'); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
+        elif self.path == '/dash/config': self._send(200, {'mode': MODE, 'sample_note': 'Public SAMPLE data only unless a farmer key is entered.' if MODE == 'hybrid' else ''})
+        else: self._send(404, {'error': 'not found'})
+    def do_POST(self):
+        if self.path == '/call/claim':
+            stage = 'pre'  # 'pre' = nothing committed yet; 'post' = the claim row exists, outcome of any later step is uncertain
+            try:
+                t = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length', 0)), 2000)) or b'{}').get('t', '')
+                with LOCK:
+                    if not call_link_ok(t) or not VAPI_PRIVATE_KEY: return self._send(403, {'error': 'expired or used'})
+                    try:
+                        if _fault('before_claim'): raise L.ClaimUncertain('injected')
+                        got = L.claim_call(DB, t, CALL_MAX, datetime.now().isoformat())
+                        if _fault('lost_commit'): raise L.ClaimUncertain('injected')
+                    except L.ClaimUncertain:
+                        # outcome unknown: a failed read/write cannot prove the link unused. Reconcile durably on a fresh connection; never call the provider from here.
+                        try:
+                            if _fault('recon_down'): raise RuntimeError('injected')
+                            state = _claim_state_fresh(t)
+                        except Exception: state = None
+                        print('call claim uncertain; durable check: %s; no provider request made' % {True: 'claimed', False: 'not claimed', None: 'unknown'}[state], flush=True)
+                        if state is False: return self._send(503, {'error': 'server problem, link not used', 'used': False})
+                        if state is True: return self._send(403, {'error': 'expired or used'})
+                        return self._send(502, {'error': 'server problem; could not confirm whether the link was used. No call was started.', 'retry': False})
+                    if not got: return self._send(403, {'error': 'expired or used'})
+                    stage = 'post'
+                    if _fault('after_claim'): raise RuntimeError('injected')
+                    ph = L.call_link_farmer(DB, t)
+                if ph:
+                    with LOCK:
+                        try: enr = TOTP_KEY is not None and L.totp_enrolled(DB, ph)
+                        except Exception: enr = False
+                    if not enr: return self._send(409, {'error': 'no authenticator enrolled for this farmer; enroll first, then mint a new link. No call was created.'})  # reject BEFORE any provider create: no billed unusable call
+                ok_, res, no_call = vapi_create_web_call()
+                if not ok_:
+                    with LOCK:
+                        try: L.log_call_attempt(DB, t, 'rejected' if no_call else 'unknown', res, datetime.now().isoformat())  # durable attempt evidence, always kept
+                        except Exception: pass
+                    # one-attempt scope (operator instruction 2026-11-26): the claim is never released, whatever the provider outcome; the user is never told to retry
+                    print('call start failed; link stays used (one-attempt flow, attempt logged): %s' % res, flush=True)
+                    return self._send(502, {'error': res, 'retry': False})
+                with LOCK:
+                    try: L.log_call_attempt(DB, t, 'created', res['id'], datetime.now().isoformat())
+                    except Exception: pass
+                print('web call created: id %s, scope %s' % (res['id'][:64], 'private' if ph else 'sample'), flush=True)
+                with LOCK:
+                    if ph: L.set_link_call_id(DB, t, res['id'])
+                res['scope'] = 'private' if ph else 'sample'  # tells the page which note to show; access itself is enforced server-side in vapi_route
+                return self._send(200, res)
+            except Exception as e:
+                print('call claim internal error (stage=%s): %s' % (stage, type(e).__name__), flush=True)
+                if stage == 'pre': return self._send(503, {'error': 'server problem, link not used', 'used': False})
+                return self._send(502, {'error': 'server error after the link was used; the call could not be confirmed', 'retry': False})
+        if self.path.startswith('/dash/'):
+            try:
+                if int(self.headers.get('Content-Length', 0)) > 2000000: return self._send(413, {'error': 'too large'})
+                b = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}'); c, o = dash_route(self.path[5:], b, self.headers.get('X-Dashboard-Key', '')); return self._send(c, o)
+            except ValueError: return self._send(400, {'error': 'Check the phone number (+91 and 10 digits) and the key, then try again.'})
+            except Exception as e: return self._send(400, {'error': type(e).__name__})
+        h = self.headers; auth = h.get('X-Adapter-Token', '') or h.get('X-Vapi-Secret', '') or (h.get('Authorization', '')[7:] if h.get('Authorization', '').startswith('Bearer ') else '')
+        if not TOKEN or not hmac.compare_digest(auth, TOKEN): return self._send(401, {'error': 'unauthorized'})
+        if self.path == '/call/check':  # operator only, read-only: validates the server-held Vapi key and the assistant's 120 s / 20 s limits. Creates no call and no claim.
+            if not VAPI_PRIVATE_KEY: return self._send(404, {'error': 'not found'})
+            import urllib.request, urllib.error
+            try:
+                with urllib.request.urlopen(urllib.request.Request(VAPI_BASE + '/assistant/' + CALL_ASSISTANT, headers={'Authorization': 'Bearer ' + VAPI_PRIVATE_KEY, 'User-Agent': 'KisanSaathi/1.0'}), timeout=15) as x: asst = json.loads(x.read(2000000))
+            except urllib.error.HTTPError as e: return self._send(200, {'key_accepted': e.code not in (401, 403), 'http_status': e.code, 'limits_ok': False})
+            except Exception: return self._send(200, {'key_accepted': None, 'limits_ok': False, 'note': 'provider unreachable'})
+            mx, sl = asst.get('maxDurationSeconds'), asst.get('silenceTimeoutSeconds')
+            return self._send(200, {'key_accepted': True, 'http_status': 200, 'maxDurationSeconds': mx, 'silenceTimeoutSeconds': sl, 'limits_ok': mx == 120 and sl == 20})
+        if self.path == '/call/mint':  # operator only (adapter token already checked above); off unless CALL_MINT=1 and the call route is fully configured
+            if os.environ.get('CALL_MINT') != '1' or not CALL_SECRET or not VAPI_PRIVATE_KEY: return self._send(404, {'error': 'not found'})
+            try:
+                mb = json.loads(self.rfile.read(min(int(self.headers.get('Content-Length', 0)), 500)) or b'{}'); ttl = int(mb.get('ttl_seconds', 600))
+            except Exception: return self._send(400, {'error': 'bad request'})
+            ttl = max(60, min(ttl, 900)); exp = str(int(time.time()) + ttl)
+            nonce = os.urandom(4).hex()
+            sig = hmac.new(CALL_SECRET.encode(), ('call:' + exp + '.' + nonce).encode(), hashlib.sha256).hexdigest()[:32]
+            phone = mb.get('phone')
+            if phone is not None:  # bind this one link to a real farmer's private ledger (hybrid mode); the spoken authenticator code still gates every private tool call
+                if MODE != 'hybrid': return self._send(400, {'error': 'bound links need hybrid mode'})
+                try: phone = check_phone(phone)
+                except ValueError: return self._send(400, {'error': 'bad phone'})
+                with LOCK:
+                    try: enr = TOTP_KEY is not None and L.totp_enrolled(DB, phone)
+                    except Exception: enr = False
+                    if not enr: return self._send(409, {'error': 'no authenticator enrolled for this farmer; enroll first'})
+                    L.bind_call_link(DB, exp + '.' + nonce + '.' + sig, phone, datetime.now().isoformat())
+            tok_ = exp + '.' + nonce + '.' + sig
+            try:
+                with LOCK: L.log_call_mint(DB, tok_, ttl, phone is not None, datetime.now().isoformat())
+            except Exception:
+                print('mint refused: audit row could not be written', flush=True); return self._send(503, {'error': 'audit unavailable; no link issued'})
+            r = {'path': '/call?t=' + exp + '.' + nonce + '.' + sig, 'expires_in': ttl, 'note': 'one use; at most %d claims in total' % CALL_MAX}
+            if phone: r['farmer'] = phone; r['note'] += '; private ledger after the spoken authenticator code'
+            return self._send(200, r)
+        try:
+            if self.path == '/vapi': return self._send(200, vapi_route(json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')))
+            b = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
+            b['phone'] = check_phone(b.get('phone'))
+            self._send(200, route(self.path, b))
+        except Exception as e: self._send(400, {'error': type(e).__name__})
+    def _send(self, c, o):
+        d = json.dumps(o, ensure_ascii=False).encode(); self.send_response(c); self.send_header('Content-Type', 'application/json; charset=utf-8'); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
+    def log_message(self, *a): pass
+if __name__ == '__main__': ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', 8090))), H).serve_forever()
