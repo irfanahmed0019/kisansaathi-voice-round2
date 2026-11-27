@@ -1,13 +1,30 @@
-"""MOCK STAND-IN for the Groq intent node, used only for the local end-to-end demo. Regex rules, English only."""
-import re
+"""MOCK STAND-IN for the Groq intent node, used only for the keyless demo. Regex rules: English, plus Manglish, Malayalam and Hindi ledger lines. This is NOT the Vapi/Groq model path."""
+import re, unicodedata
+import ledger_core as _L
+
+def words_to_digits(utt):
+    """Replace a run of spelled-out number words (English, Hindi, some Malayalam) with its digits, only when the run names exactly one value. The result is used for matching only. The original text is still what grounding checks, so an amount the farmer did not say is still refused."""
+    toks = list(re.finditer(r"[\w\u0900-\u0D7F]+", utt or ''))
+    known = lambda w: unicodedata.normalize('NFC', w).lower() in (set(_L.EN) | set(_L.HI) | set(_L.ML) | set(_L.EN_MULT) | set(_L.HI_MULT))
+    out, i, last = [], 0, 0
+    while i < len(toks):
+        if known(toks[i].group()):
+            j = i
+            while j + 1 < len(toks) and (known(toks[j + 1].group()) or (toks[j + 1].group().lower() == 'and' and j + 2 < len(toks) and known(toks[j + 2].group()))): j += 1
+            vals = _L._spoken_numbers(utt[toks[i].start():toks[j].end()])
+            if len(vals) == 1:
+                v = next(iter(vals)); out.append(utt[last:toks[i].start()] + (str(int(v)) if v == int(v) else str(v))); last = toks[j].end()
+            i = j + 1
+        else: i += 1
+    return ''.join(out) + (utt or '')[last:]
 
 _MLD = str.maketrans('൦൧൨൩൪൫൬൭൮൯', '0123456789')
-_SOLD = r'(vittu|vitt|vikkunnu|vilpana|വിറ്റു|വിറ്റ്|വിൽപ്പന)'
-_SPENT = r'(chelav|chilav|vangi|vaangi|ചെലവ്|ചെലവായി|വാങ്ങി)'
-_UNIT = r'(kg|kilo|kilogram|quintal|ton|litre|ലിറ്റർ|കിലോ|dozen)'
+_SOLD = r'(vittu|vitt|vikkunnu|vilpana|വിറ്റു|വിറ്റ്|വിൽപ്പന|बेचा|बेची|बेचे|bechaa|becha|bechi)'
+_SPENT = r'(chelav|chilav|vangi|vaangi|ചെലവ്|ചെലവായി|വാങ്ങി|खर्च|खरीदा|खरीदी|kharch|kharcha|kharida)'
+_UNIT = r'(kg|kilo|kilogram|quintal|ton|litre|ലിറ്റർ|കിലോ|किलो|dozen)'
 
-_UNITMAP = {'kilos': 'kg', 'kilograms': 'kg', 'kilo': 'kg', 'kilogram': 'kg', 'കിലോ': 'kg', 'ലിറ്റർ': 'litre'}
-_ITEMMAP = {'ulli': 'onion', 'ഉള്ളി': 'onion', 'thakkali': 'tomato', 'tomato': 'tomato', 'തക്കാളി': 'tomato', 'urulakizhangu': 'potato', 'ഉരുളക്കിഴങ്ങ്': 'potato'}
+_UNITMAP = {'kilos': 'kg', 'kilograms': 'kg', 'kilo': 'kg', 'kilogram': 'kg', 'കിലോ': 'kg', 'किलो': 'kg', 'ലിറ്റർ': 'litre'}
+_ITEMMAP = {'ulli': 'onion', 'ഉള്ളി': 'onion', 'thakkali': 'tomato', 'tomato': 'tomato', 'തക്കാളി': 'tomato', 'urulakizhangu': 'potato', 'ഉരുളക്കിഴങ്ങ്': 'potato', 'प्याज': 'onion', 'टमाटर': 'tomato', 'आलू': 'potato', 'खाद': 'fertilizer', 'pyaaz': 'onion', 'pyaz': 'onion', 'tamatar': 'tomato', 'aloo': 'potato', 'khaad': 'fertilizer'}
 
 def parse_ml(utt):
     """Fail closed: Manglish or Malayalam-script ledger line. Returns None unless exactly one digit amount and one clear verb."""
@@ -24,7 +41,7 @@ def parse_ml(utt):
     if len(nums) != 1: return None
     amount = float(nums[0].replace(',', ''))
     if amount <= 0: return None
-    words = [w for w in re.findall(r"[a-z\u0d00-\u0d7f]+", t) if not re.match('(' + _SOLD + '|' + _SPENT + '|' + _UNIT + r'|rupee|roopa|rs$|ഉറുപ്പിക|രൂപ|njan|ഞാൻ|innu|ഇന്ന്|for$|of$|ente$|എന്റെ|k$)', w)]
+    words = [w for w in re.findall(r"[a-z\u0900-\u097f\u0d00-\u0d7f]+", t) if not re.match('(' + _SOLD + '|' + _SPENT + '|' + _UNIT + r'|rupee|roopa|rs$|ഉറുപ്പിക|രൂപ|रुपये|रुपया|रुपए|किए|किया|kiya|kiye|मैंने|ruppe|rupaye|maine|(?:में|पर|को|के|लिए|mein|par)$|njan|ഞാൻ|innu|ഇന്ന്|for$|of$|ente$|എന്റെ|k$)', w)]
     item = ' '.join(_ITEMMAP.get(w, w) for w in words[:3]) or None
     if not item: return None
     if sold: return {'intent': 'ledger_sale', 'extraction': {'type': 'sale', 'item': item, 'quantity': q, 'unit': u, 'amount_inr': amount}}
@@ -89,11 +106,12 @@ def reminder_parts(txt, today):
     for p in (' की', ' का', ' के लिए', ' ki', ' ko'): t = t[:-len(p)] if t.endswith(p) else t
     return t.strip(' ,.'), when
 def parse(utt, waiting):
+    utt = words_to_digits(utt)
     if not waiting and has_remind_word(utt): return {'intent': 'set_reminder', 'text': utt}
     r = parse_ml(utt)
     if r and not waiting: return r
     t = (utt or '').lower().strip()
-    if waiting and (re.search(r'\b(yes|yeah|ok|okay|correct|no|cancel|nope)\b', t) or re.fullmatch(r'\D*\d[\d,.]*\D*', t)):
+    if waiting and (any(w in set(_L._sn_tok(t)) for w in (*_L.YES, *_L.NO)) or re.search(r'\b(yes|yeah|ok|okay|correct|no|cancel|nope)\b', t) or re.fullmatch(r'\D*\d[\d,.]*\D*', t)):
         return {'intent': 'confirm_reply'}
     m = re.search(r'\bremind(?:er)?\b(?:\s+me)?(?:\s+(?:to|about|of))?\s*(.*)', t)
     if m and not waiting: return {'intent': 'set_reminder', 'text': t}
