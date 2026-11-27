@@ -357,4 +357,12 @@ for _tr, _amt, _okk in [('sold onion for nine hundred rupees', 900, True), ('sol
     _d, _f = _mk(); check(bool(_L.make_draft(_d, _f, 'c', {'type': 'sale', 'item': 'x', 'amount_inr': _amt}, _tr, _T).get('ok')) == _okk, 'spoken amount %r vs %s -> %s' % (_tr, _amt, _okk))
 for _u, _e in [('no nine hundred fifty', 'corr'), ('नहीं नौ सौ पचास', 'corr'), ('yes nine fifty', 'ask'), ('yes nine hundred fifty', 'corr'), ('no five ten', 'drop')]:
     check(_conf(_u) == _e, 'word-spoken correction %r -> %s' % (_u, _e))
+# keyless demo parser: spelled amounts and Hindi ledger lines (mock parser, not the Vapi/Groq model)
+import rules_intent as _RI
+for _u, _it, _am in [('I sold fifty kg onion for nine hundred rupees', 'ledger_sale', 900), ('spent five hundred rupees on fertilizer', 'ledger_expense', 500), ('मैंने 50 किलो प्याज 900 रुपये में बेचा', 'ledger_sale', 900),
+                     ('मैंने पचास किलो प्याज नौ सौ रुपये में बेचा', 'ledger_sale', 900), ('मैंने नौ सौ रुपये खाद पर खर्च किए', 'ledger_expense', 900)]:
+    _p = _RI.parse(_u, False); check(_p['intent'] == _it and _p['extraction']['amount_inr'] == _am, 'demo parser %r -> %s %s' % (_u, _it, _am))
+check(_RI.parse('मैंने नौ सौ रुपये खाद पर खर्च किए', False)['extraction']['item'] == 'fertilizer', 'Hindi expense item has no stray verb')
+check(_RI.parse('हाँ', True)['intent'] == 'confirm_reply' and _RI.parse('नहीं नौ सौ पचास', True)['intent'] == 'confirm_reply', 'Hindi yes/no and word-spoken correction reach the confirmation step')
+check(_RI.parse('hello five ten', False)['intent'] == 'other', 'ambiguous number words are not guessed')
 print('call claim tests passed:', ok)
