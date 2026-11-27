@@ -1,0 +1,98 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>KisanSaathi voice test</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#0f1a14;color:#e9f3ec;margin:0;padding:16px;max-width:560px;margin:auto}
+h1{font-size:20px;margin:8px 0}
+.s{color:#aaa;font-size:13px;line-height:1.5}
+#state{margin:14px 0 10px;padding:12px 16px;border-radius:12px;background:#16281f;text-align:center;font-size:17px;font-weight:600;letter-spacing:.3px}
+#state.err{background:#3d1414;color:#ffb3b3}
+#state.listen{background:#12354a;color:#9ad7ff}
+#state.speak{background:#1d3b28;color:#b8f5cf}
+#state.confirm{background:#3b3317;color:#ffd37a}
+button{font-size:18px;padding:14px 20px;border:0;border-radius:12px;background:#2fbf71;color:#04210f;width:100%;min-height:52px;font-weight:600}
+button:disabled{opacity:.45}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.row button{flex:1 1 40%}
+.row button{font-size:16px;padding:12px 8px}
+#end{background:#c94f4f;color:#fff}
+#mute,#rep,#stop,#cut{background:#22392c;color:#b8f5cf}
+#log{margin-top:16px;font-size:15px;line-height:1.5}
+.u{color:#9ad7ff}.a{color:#b8f5cf}.t{color:#ffd37a;font-size:13px;word-break:break-all}
+.note{font-size:13px;color:#888;margin-top:14px}
+</style></head><body>
+<h1>KisanSaathi voice test</h1>
+<p class="s" id="scope">Demo ledger only, no real records. One call, ends by itself after 2 minutes or 20 seconds of silence. Allow the microphone when asked. Try: "I sold 50 kg onion for 900 rupees", then say "no, 950", then "yes", then ask for the balance.</p>
+<div id="state">Ready</div>
+<button id="b">Start 2-minute test call</button>
+<div class="row" id="ctl" style="display:none">
+<button id="cut">Stop talking</button><button id="rep">Repeat</button><button id="stop">Silence assistant</button><button id="mute">Mute mic</button><button id="end">End call</button>
+</div>
+<div id="log"></div>
+<p class="note">This is a real microphone conversation with the assistant, not a scripted demo. The link works once; a failed start still uses it up, so do not retry with this link.</p>
+<script type="module">
+const q=new URLSearchParams(location.search).get('t')||'';
+const log=document.getElementById('log'),b=document.getElementById('b'),st=document.getElementById('state'),ctl=document.getElementById('ctl');
+const rep=document.getElementById('rep'),mute=document.getElementById('mute'),end=document.getElementById('end');
+let live=false,vapi=null,lastReply='',muted=false,ended=false,callId='',silenced=false;
+const stopb=document.getElementById('stop'),cut=document.getElementById('cut');
+const add=(c,t)=>{const d=document.createElement('div');d.className=c;d.textContent=t;log.appendChild(d);d.scrollIntoView({block:'nearest'})};
+const state=(t,cls)=>{st.textContent=t;st.className=cls||''};
+const fail=(t)=>{state(t,'err');add('s',t)};
+async function micOk(){
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){fail('This browser cannot do voice calls here. Use Chrome or Safari on your phone.');return false}
+  try{const s=await navigator.mediaDevices.getUserMedia({audio:true});s.getTracks().forEach(t=>t.stop());return true}
+  catch(e){fail('Microphone is blocked. Allow the microphone in the browser address bar, then tap Start again. Your link is NOT used up yet.');return false}
+}
+b.onclick=async()=>{
+  b.disabled=true;state('Checking microphone...');
+  if(!await micOk()){b.disabled=false;state('Ready');return}
+  state('Waking up the service...');
+  let awake=false;
+  for(let i=0;i<20;i++){try{const p=await fetch('/call/ping');if(p.ok){awake=true;break}}catch(e){}await new Promise(r=>setTimeout(r,3000))}
+  if(!awake){fail('The service is not reachable. Check your internet connection and tap Start again. Your link is NOT used up yet.');b.disabled=false;state('Ready');return}
+  state('Checking link...');
+  try{
+    const r=await fetch('/call/claim',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({t:q})});
+    if(!r.ok){let m='',isJson=true;try{const j=await r.json();m=j.error||''}catch(x){isJson=false}
+      if(!isJson){fail('The service gave an unclear answer. Do not tap Start again. Message Irfan that you saw this screen so we can check whether the call started before trying again.');b.disabled=true;return}
+      if(r.status===503){fail('The server had a temporary problem. Your link was NOT used. Wait 20 seconds and tap Start again, or message Irfan.');b.disabled=false;state('Ready');return}
+      fail(r.status===502?'The call could not be confirmed ('+m.slice(0,160)+'). Do not retry with this link.':'This link is expired or already used. No call was started.');return}
+    const c=await r.json();callId=c.id||'';
+    if(c.scope==='private'){document.getElementById('scope').textContent='Your private ledger. When asked, say the 6 digit code from your authenticator app.';}
+    b.style.display='none';state('Connecting...');
+    const {default:Vapi}=await import('https://esm.sh/@vapi-ai/web@3.1.1');
+    vapi=new Vapi('server-created-session');
+    vapi.on('call-start',()=>{if(ended)return;live=true;state('Connected. Waiting for the assistant...');ctl.style.display='flex';add('s','Call started.')});
+    // SDK semantics (verified in @vapi-ai/web source): speech-start/speech-end fire on REMOTE audio = the assistant speaking, not the farmer
+    vapi.on('speech-start',()=>{if(!ended&&live)state(silenced?'Assistant speaking (silenced)':'Speaking...','speak')});
+    vapi.on('speech-end',()=>{if(!ended&&live)state('Listening...','listen')}); // assistant paused; farmer's turn
+    vapi.on('call-end',()=>{ended=true;live=false;silenced=false;stopb.textContent='Silence assistant';state('Call ended');ctl.style.display='none';b.textContent='Call ended (one call per link)';add('s','Call ended.')});
+    vapi.on('error',e=>{if(ended)return;fail('Error: '+((e&&(e.errorMsg||e.message))||JSON.stringify(e)).toString().slice(0,200))});
+    vapi.on('message',m=>{
+      if(m.type==='transcript'&&m.transcriptType==='final'){
+        add(m.role==='user'?'u':'a',(m.role==='user'?'You: ':'KisanSaathi: ')+m.transcript);
+        if(m.role==='user'){if(!ended)state('Processing...')} // farmer finished; model is composing
+        else{lastReply=m.transcript}
+      }else if(m.type==='transcript'&&m.role==='user'){ // partial transcript: the farmer is speaking
+        if(!ended)state('Listening...','listen');
+      }else if(/tool|function/.test(m.type||'')){
+        const raw=JSON.stringify(m.toolCallList||m.functionCall||m.toolCallResult||m.result||m);
+        add('t',(m.type||'tool')+': '+raw.slice(0,300));
+        // ask the server whether a draft is actually waiting: structured state from the dialog row, not English keywords, so Malayalam/Hindi replies work too
+        if(/record_entry|set_reminder|confirm_reply/.test(raw)&&!ended&&callId){
+          fetch('/call/draft-state?t='+encodeURIComponent(q)+'&call='+encodeURIComponent(callId)).then(r=>r.json()).then(d=>{
+            if(ended)return;
+            if(d&&d.awaiting)state('Awaiting your confirmation...','confirm');
+            else if(st.className==='confirm')state('Listening...','listen');
+          }).catch(()=>{});
+        }
+      }
+    });
+    await vapi.reconnect({webCallUrl:c.webCallUrl,id:c.id});
+  }catch(e){live=false;ctl.style.display='none';fail('Could not start: '+String(e&&e.message||e).slice(0,200)+'. Check your internet connection.')}
+};
+cut.onclick=()=>{if(!vapi||ended||!live)return;try{vapi.say('Okay.',false,true,true);add('s','Asked the assistant to stop talking.')}catch(e){add('s','Could not interrupt. Use Silence assistant.')}}; // Live Call Control say() with interruptAssistantEnabled cuts the current assistant speech without ending the call (per @vapi-ai/web 3.1.1 source); not yet exercised on a live call
+rep.onclick=()=>{if(vapi&&lastReply&&!ended){try{vapi.say(lastReply)}catch(e){add('s','Could not repeat.')}}};
+stopb.onclick=()=>{if(!vapi||ended)return;silenced=!silenced;try{vapi.setVolume(silenced?0:1);vapi.send({type:'control',control:silenced?'mute-assistant':'unmute-assistant'});stopb.textContent=silenced?'Hear assistant':'Silence assistant';if(/^(Speaking|Assistant speaking)/.test(st.textContent))state(silenced?'Assistant speaking (silenced)':'Speaking...','speak');add('s',silenced?'Assistant silenced. The call is still running; tap Hear assistant to continue.':'Assistant audio on.')}catch(e){silenced=!silenced;add('s','Could not change assistant audio.')}};
+mute.onclick=()=>{if(!vapi||ended)return;muted=!muted;try{vapi.setMuted(muted);mute.textContent=muted?'Unmute mic':'Mute mic';add('s',muted?'Microphone muted.':'Microphone on.')}catch(e){}};
+end.onclick=()=>{if(vapi&&!ended){state('Ending call...');try{vapi.stop()}catch(e){}}};
+</script></body></html>
