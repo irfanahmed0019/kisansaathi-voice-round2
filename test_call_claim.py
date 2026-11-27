@@ -454,7 +454,7 @@ check(_st('I am going to sell onion') is None and _st('I am fine') is None, 'I a
 check('cannot answer weather' in (_st('what is the weather today') or ''), 'weather is declined honestly, not guessed')
 check(_st('blah blah random words here') is None, 'unknown text still falls through to the fallback')
 
-# ---- chat model (free tier) for non-ledger talk: mocked server, no network, no key
+# ---- chat model (Sarvam) for non-ledger talk: mocked server, no network, no key
 _LREQ = []
 class _LH(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
@@ -464,7 +464,7 @@ class _LH(http.server.BaseHTTPRequestHandler):
         d = json.dumps({'choices': [{'message': {'content': r}}]}).encode(); self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
     def log_message(self, *a): pass
 _ls = http.server.ThreadingHTTPServer(('127.0.0.1', 8183), _LH); threading.Thread(target=_ls.serve_forever, daemon=True).start()
-_lenv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=tempfile.mktemp(), PORT='8184', KS_TEST_MODE='1', KS_LLM_URL='http://127.0.0.1:8183/x', GROQ_API_KEY='k', LLM_ON='1')
+_lenv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=tempfile.mktemp(), PORT='8184', KS_TEST_MODE='1', KS_LLM_URL='http://127.0.0.1:8183/x', SARVAM_API_KEY='k', LLM_ON='1')
 _lp = subprocess.Popen([sys.executable, 'adapter.py'], env=_lenv)
 try:
     time.sleep(2)
