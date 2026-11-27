@@ -179,11 +179,16 @@ def transcribe(b):
     req = urllib.request.Request(TR_URL, pre + data + ('\r\n--%s--\r\n' % bd).encode(), {'Content-Type': 'multipart/form-data; boundary=' + bd})
     TR_LOG.append(now)
     j = None
-    try: j = json.loads(urllib.request.urlopen(req, timeout=50).read()); TR_STATE['ok'] = time.time()
-    except urllib.error.HTTPError as e:
-        if e.code == 429: return 429, {'error': 'Voice service is busy. Please wait a minute, or type.'}
-        return 502, {'error': 'Speech service failed (%s). Please try again in a few seconds, or type.' % e.code}  # no retry: delivery is ambiguous
-    except Exception: return 502, {'error': 'Speech service did not answer. Please try again in a few seconds, or type.'}
+    wait = float(os.environ.get('TR_RETRY_WAIT', '8'))
+    for attempt in range(3):  # speech-to-text is read-only and free, so a retry cannot double-save or double-bill; the free voice host sleeps and answers 502/503/504 while it wakes
+        try: j = json.loads(urllib.request.urlopen(req, timeout=50).read()); TR_STATE['ok'] = time.time(); break
+        except urllib.error.HTTPError as e:
+            if e.code == 429: return 429, {'error': 'Voice service is busy. Please wait a minute, or type.'}
+            if e.code in (502, 503, 504) and attempt < 2: time.sleep(wait); continue
+            return 502, {'error': 'Speech service failed (%s). Please try again in a few seconds, or type.' % e.code}
+        except Exception:
+            if attempt < 2: time.sleep(wait); continue
+            return 502, {'error': 'Speech service did not answer. Please try again in a few seconds, or type.'}
     t = ' '.join((j.get('text') or '').split())[:300]
     core = re.sub(r'[^\w]+', ' ', t.lower(), flags=re.U).strip()
     if len(core) <= 3 or core in TR_JUNK: return 200, {'error': 'No clear speech heard. Please try again or type.'}
