@@ -364,5 +364,6 @@ for _u, _it, _am in [('I sold fifty kg onion for nine hundred rupees', 'ledger_s
     _p = _RI.parse(_u, False); check(_p['intent'] == _it and _p['extraction']['amount_inr'] == _am, 'demo parser %r -> %s %s' % (_u, _it, _am))
 check(_RI.parse('मैंने नौ सौ रुपये खाद पर खर्च किए', False)['extraction']['item'] == 'fertilizer', 'Hindi expense item has no stray verb')
 check(_RI.parse('हाँ', True)['intent'] == 'confirm_reply' and _RI.parse('नहीं नौ सौ पचास', True)['intent'] == 'confirm_reply', 'Hindi yes/no and word-spoken correction reach the confirmation step')
+check(_RI.is_malayalam_input('njan 50 kilo ulli 900 rupee-k vittu') and _RI.is_malayalam_input('ഞാൻ ഉള്ളി 900 രൂപയ്ക്ക് വിറ്റു') and not _RI.is_malayalam_input('मैंने 50 किलो प्याज 900 रुपये में बेचा') and not _RI.is_malayalam_input('mainne pyaaz becha 900'), 'Malayalam read-back only for Malayalam/Manglish input, never Hindi')
 check(_RI.parse('hello five ten', False)['intent'] == 'other', 'ambiguous number words are not guessed')
 print('call claim tests passed:', ok)
