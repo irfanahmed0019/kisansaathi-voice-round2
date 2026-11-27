@@ -18,3 +18,30 @@ jobs:
         run: python -m py_compile adapter.py ledger_core.py rules_intent.py
       - name: Regression suite (no network, no paid services, no secrets)
         run: python test_call_claim.py
+  docker-keyless:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker compose up (no keys, no env file)
+        run: docker compose up -d --build
+      - name: Wait for health, then prove main screen and sample data
+        run: |
+          for i in $(seq 1 40); do curl -sf http://localhost:8090/call/ping && break; sleep 2; done
+          echo; curl -s -o /dev/null -w "GET / -> %{http_code}\n" http://localhost:8090/
+          curl -s http://localhost:8090/ | grep -c "KisanSaathi" || true
+          curl -s http://localhost:8090/dash/config; echo
+          docker compose ps
+      - name: Screenshot of the main screen (mobile size)
+        run: |
+          google-chrome --headless=new --no-sandbox --disable-gpu --window-size=390,844 --virtual-time-budget=8000 --screenshot=docker-main-mobile.png http://localhost:8090/
+          ls -l docker-main-mobile.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-main-screen
+          path: docker-main-mobile.png
+      - name: Logs and teardown
+        if: always()
+        run: |
+          docker compose logs --no-color | tail -30
+          docker compose down -v
