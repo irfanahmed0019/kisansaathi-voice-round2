@@ -202,6 +202,16 @@ def readback_ml(ex):
     return 'Ningal %s%s, %g rupee-k vitthu. Itu save cheyyatte? Yes athava No parayoo.' % (qty, ex['item'], ex['amount_inr'])
 
 
+_HI_ITEM = {'onion': 'प्याज', 'tomato': 'टमाटर', 'potato': 'आलू', 'fertilizer': 'खाद'}
+def readback_hi(ex):
+    """Hindi read-back for typed or spoken Hindi input. Plain wording, not reviewed by a native speaker. Item names without a mapped Hindi word are shown as stored."""
+    item = _HI_ITEM.get(ex.get('item'), ex.get('item'))
+    if ex.get('type') == 'expense': return 'आपने %g रुपये %s पर खर्च किए। क्या इसे सेव करूँ? हाँ या नहीं बोलिए, या सही रकम बोलिए।' % (ex['amount_inr'], item)
+    q = ex.get('quantity'); u = {'kg': 'किलो'}.get(ex.get('unit'), ex.get('unit') or '')
+    qty = ('%g %s ' % (q, u)).replace('  ', ' ') if q else ''
+    return 'आपने %s%s %g रुपये में बेचा। क्या इसे सेव करूँ? हाँ या नहीं बोलिए, या सही रकम बोलिए।' % (qty, item, ex['amount_inr'])
+
+
 def readback(c, d):
     verb = 'sold' if c['type'] == 'sale' else 'spent on'
     qty = ('%g %s ' % (c['quantity'], c['unit'] or '')).replace('  ', ' ') if c['quantity'] else ''
