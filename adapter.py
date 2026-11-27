@@ -75,6 +75,9 @@ def _route0(path, b):
             if not msg: return {'intent': i, 'say': 'What should I remind you about?'}
             if not when: return {'intent': i, 'say': 'Which date should I remind you? Say it with the date, for example: remind me to ' + msg + ' on 30 November.'}
             r = L.make_reminder(DB, f, call, msg, when); return {'intent': i, 'say': r.get('say') or r.get('ask'), 'awaiting': True}
+        if not waiting:
+            _st = RI.smalltalk(u)
+            if _st: return {'intent': 'smalltalk', 'say': _st}
         return {'intent': 'other', 'say': 'I did not understand. Say a sale, an expense, or ask for your balance.'}
     if path == '/summary': return L.summary(DB, f, b.get('start', '0000-01-01'), b.get('end', '9999-12-31'))
     if path == '/demo/reset':
