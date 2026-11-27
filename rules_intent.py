@@ -1,0 +1,114 @@
+"""MOCK STAND-IN for the Groq intent node, used only for the local end-to-end demo. Regex rules, English only."""
+import re
+
+_MLD = str.maketrans('൦൧൨൩൪൫൬൭൮൯', '0123456789')
+_SOLD = r'(vittu|vitt|vikkunnu|vilpana|വിറ്റു|വിറ്റ്|വിൽപ്പന)'
+_SPENT = r'(chelav|chilav|vangi|vaangi|ചെലവ്|ചെലവായി|വാങ്ങി)'
+_UNIT = r'(kg|kilo|kilogram|quintal|ton|litre|ലിറ്റർ|കിലോ|dozen)'
+
+_UNITMAP = {'kilos': 'kg', 'kilograms': 'kg', 'kilo': 'kg', 'kilogram': 'kg', 'കിലോ': 'kg', 'ലിറ്റർ': 'litre'}
+_ITEMMAP = {'ulli': 'onion', 'ഉള്ളി': 'onion', 'thakkali': 'tomato', 'tomato': 'tomato', 'തക്കാളി': 'tomato', 'urulakizhangu': 'potato', 'ഉരുളക്കിഴങ്ങ്': 'potato'}
+
+def parse_ml(utt):
+    """Fail closed: Manglish or Malayalam-script ledger line. Returns None unless exactly one digit amount and one clear verb."""
+    t = re.sub(r'(rupees?|roopa|rs)-?k\b', r'\1', (utt or '').lower().translate(_MLD))
+    sold, spent = re.search(_SOLD, t), re.search(_SPENT, t)
+    if bool(sold) == bool(spent): return None
+    nums = re.findall(r'\d[\d,]*(?:\.\d+)?', t)
+    if not nums: return None
+    q = u = None
+    mq = re.search(r'(\d[\d,.]*)\s*' + _UNIT, t)
+    if mq:
+        q = float(mq.group(1).replace(',', '')); u = _UNITMAP.get(mq.group(2), mq.group(2))
+        nums = [n for n in nums if n != mq.group(1)]
+    if len(nums) != 1: return None
+    amount = float(nums[0].replace(',', ''))
+    if amount <= 0: return None
+    words = [w for w in re.findall(r"[a-z\u0d00-\u0d7f]+", t) if not re.match('(' + _SOLD + '|' + _SPENT + '|' + _UNIT + r'|rupee|roopa|rs$|ഉറുപ്പിക|രൂപ|njan|ഞാൻ|innu|ഇന്ന്|for$|of$|ente$|എന്റെ|k$)', w)]
+    item = ' '.join(_ITEMMAP.get(w, w) for w in words[:3]) or None
+    if not item: return None
+    if sold: return {'intent': 'ledger_sale', 'extraction': {'type': 'sale', 'item': item, 'quantity': q, 'unit': u, 'amount_inr': amount}}
+    return {'intent': 'ledger_expense', 'extraction': {'type': 'expense', 'item': item, 'amount_inr': amount}}
+
+_MON = {m: i + 1 for i, m in enumerate('january february march april may june july august september october november december'.split())}
+_MON.update({m[:3]: i for m, i in list(_MON.items())}); _MON['sept'] = 9
+def parse_when(t, today):
+    """Date words to an ISO date, or None. Never guesses: a missing or odd date returns None so the farmer is asked."""
+    import datetime as _d
+    t = (t or '').lower()
+    m = re.search(r'\b(20\d\d)-(\d\d)-(\d\d)\b', t)
+    try:
+        if m: return _d.date(int(m.group(1)), int(m.group(2)), int(m.group(3))).isoformat()
+        if re.search(r'\bday after tomorrow\b', t): return (today + _d.timedelta(days=2)).isoformat()
+        if re.search(r'\btomorrow\b', t): return (today + _d.timedelta(days=1)).isoformat()
+        if re.search(r'\btoday\b', t): return today.isoformat()
+        mo = '|'.join(sorted(_MON, key=len, reverse=True))
+        yr = r'(?:,?\s+(20\d\d)\b)?'
+        m = re.search(r'\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(' + mo + r')\b' + yr, t) or None
+        if m: d, mon, ey = int(m.group(1)), _MON[m.group(2)], m.group(3)
+        else:
+            m = re.search(r'\b(' + mo + r')\s+(\d{1,2})(?:st|nd|rd|th)?\b' + yr, t)
+            if not m: return None
+            mon, d, ey = _MON[m.group(1)], int(m.group(2)), m.group(3)
+        if ey:  # explicit year: use exactly that year; a past date or an impossible one (29 Feb in a common year) is asked again, never moved
+            c = _d.date(int(ey), mon, d)
+            return c.isoformat() if c >= today else None
+        y = today.year; c = _d.date(y, mon, d)  # ValueError (29 Feb in a common year) means ask, never guess a leap year
+        if c < today: c = _d.date(y + 1, mon, d)
+        return c.isoformat()
+    except ValueError: return None
+
+_DEV = str.maketrans('०१२३४५६७८९', '0123456789')
+_REMV = ['റിമൈൻഡർ', 'ഓർമ്മിപ്പിക്കൂ', 'ഓർമ്മിപ്പിക്കുക', 'ഓർമ്മപ്പെടുത്തൂ', 'ഓർമ്മപ്പെടുത്തുക', 'ഓർമിപ്പിക്കൂ', 'ormippikkuka', 'ormippikku', 'ormippikkanam', 'ormapeduthu',
+         'याद दिला दो', 'याद दिलाओ', 'याद दिलाना', 'रिमाइंडर', 'yaad dila do', 'yaad dilao', 'yaad dilana']
+_MLMON = {'ജനുവരി': 'january', 'ഫെബ്രുവരി': 'february', 'മാർച്ച്': 'march', 'ഏപ്രിൽ': 'april', 'മേയ്': 'may', 'മെയ്': 'may', 'ജൂൺ': 'june', 'ജൂലൈ': 'july', 'ഓഗസ്റ്റ്': 'august',
+          'സെപ്റ്റംബർ': 'september', 'ഒക്ടോബർ': 'october', 'നവംബർ': 'november', 'ഡിസംബർ': 'december',
+          'जनवरी': 'january', 'फरवरी': 'february', 'मार्च': 'march', 'अप्रैल': 'april', 'मई': 'may', 'जून': 'june', 'जुलाई': 'july', 'अगस्त': 'august',
+          'सितंबर': 'september', 'अक्टूबर': 'october', 'नवंबर': 'november', 'दिसंबर': 'december'}
+# "kal"/"कल" and "parso" mean both yesterday and tomorrow, so they are never turned into a date: the farmer is asked.
+_RELW = [('മറ്റന്നാൾ', ' day after tomorrow '), ('mattannal', ' day after tomorrow '), ('നാളെ', ' tomorrow '), ('naale', ' tomorrow '), ('ഇന്ന്', ' today '), ('आज', ' today '), ('aaj', ' today ')]
+def canon(t):
+    t = (t or '').lower().translate(_MLD).translate(_DEV)
+    for k, v in _MLMON.items(): t = t.replace(k, ' ' + v + ' ')
+    for k, v in _RELW: t = t.replace(k, v)
+    return t
+def has_remind_word(utt):
+    t = (utt or '').lower()
+    return any(v in t for v in _REMV)
+def reminder_parts(txt, today):
+    """(message, ISO date or None) from English, Malayalam, Manglish or Hindi text. Fail closed on the date."""
+    t = re.sub(r'\bremind(?:er)?\b(?:\s+me)?(?:\s+(?:to|about|of))?', ' ', canon(txt))
+    when = parse_when(t, today)
+    for v in _REMV: t = t.replace(v, ' ')
+    mo = '|'.join(sorted(_MON, key=len, reverse=True))
+    t = re.sub(r'\b(on|by|for)?\s*(\d{1,2}(st|nd|rd|th)?\s+(of\s+)?(' + mo + r')(,?\s+20\d\d)?|(' + mo + r')\s+\d{1,2}(st|nd|rd|th)?(,?\s+20\d\d)?|20\d\d-\d\d-\d\d|day after tomorrow|tomorrow|today)\b', ' ', t)
+    t = re.sub(r'(?<![\w])-?nu(?![\w])|വെക്കൂ|വെക്കുക|വെക്കു|\bvekku(?:ka)?\b', ' ', t)
+    t = re.sub(r'\s*\b(on|by|for)\b\s*$', '', ' '.join(t.split()))
+    t = ' '.join(t.split()).strip(' ,.')
+    for p in ('को ', 'ko '): t = t[len(p):] if t.startswith(p) else t
+    for p in (' की', ' का', ' के लिए', ' ki', ' ko'): t = t[:-len(p)] if t.endswith(p) else t
+    return t.strip(' ,.'), when
+def parse(utt, waiting):
+    if not waiting and has_remind_word(utt): return {'intent': 'set_reminder', 'text': utt}
+    r = parse_ml(utt)
+    if r and not waiting: return r
+    t = (utt or '').lower().strip()
+    if waiting and (re.search(r'\b(yes|yeah|ok|okay|correct|no|cancel|nope)\b', t) or re.fullmatch(r'\D*\d[\d,.]*\D*', t)):
+        return {'intent': 'confirm_reply'}
+    m = re.search(r'\bremind(?:er)?\b(?:\s+me)?(?:\s+(?:to|about|of))?\s*(.*)', t)
+    if m and not waiting: return {'intent': 'set_reminder', 'text': t}
+    m = re.search(r'sold\s+(?:(\d[\d,.]*)\s*(kg|kgs|kilo|kilos|kilogram|kilograms|quintal|ton|litre|l|dozen|bags?)\s+)?(?:of\s+)?([a-z ]+?)\s+for\s+(?:rs\.?|₹)?\s*(\d[\d,.]*)', t)
+    if m:
+        q, u, item, a = m.groups(); u = _UNITMAP.get(u, 'kg' if u in ('kgs',) else u); return {'intent': 'ledger_sale', 'extraction': {'type': 'sale', 'item': item.strip(), 'quantity': float(q.replace(',', '')) if q else None, 'unit': u, 'amount_inr': float(a.replace(',', ''))}}
+    m = re.search(r'spent\s+(?:rs\.?|₹)?\s*(\d[\d,.]*)\s*(?:rupees?|rs)?\s+on\s+([a-z ]+)', t)
+    if m:
+        a, item = m.groups(); return {'intent': 'ledger_expense', 'extraction': {'type': 'expense', 'item': item.strip(), 'amount_inr': float(a.replace(',', ''))}}
+    if re.search(r'balance|total sales|earn|how much.*(spend|spent)|ethra\s+(kitt?h?i|labham|undu|chelav|chilav)|ബാലൻസ്|എത്ര\s*(കിട്ടി|ചെലവ്|ലാഭം)', t): return {'intent': 'query_balance', 'period': 'all' if re.search(r'total|all\b|aake|ആകെ', t) else 'month'}
+    if re.search(r'pm.?kisan|പിഎം\s*കിസാൻ|പി\.?\s*എം\.?\s*കിസാൻ', t): return {'intent': 'scheme_query', 'scheme': 'pm-kisan'}
+    if re.search(r'pmfby|crop insurance|വിള\s*ഇൻഷുറൻസ്', t): return {'intent': 'scheme_query', 'scheme': 'pmfby'}
+    if re.search(r'kshemanidhi', t): return {'intent': 'scheme_query', 'scheme': 'kerala-karshaka-kshemanidhi'}
+    if re.search(r'kisan credit|\bkcc\b|കിസാൻ\s*ക്രെഡിറ്റ്', t): return {'intent': 'scheme_query', 'scheme': 'kcc'}
+    if re.search(r'soil health', t): return {'intent': 'scheme_query', 'scheme': 'soil-health-card'}
+    if re.search(r'horticulture mission|\bmidh\b', t): return {'intent': 'scheme_query', 'scheme': 'midh-kerala'}
+    if re.search(r'\bschemes?\b|kusum|\byojana\b|പദ്ധതി|paddhathi', t): return {'intent': 'scheme_query', 'scheme': ''}
+    return {'intent': 'other'}
