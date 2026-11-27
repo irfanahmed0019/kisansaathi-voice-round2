@@ -54,7 +54,7 @@ def _route(path, b):
         if i == 'confirm_reply': r = L.respond_to_confirmation(DB, f, call, u); return {'intent': i, 'say': r.get('say', 'Nothing is waiting to confirm.')}
         if i in ('ledger_sale', 'ledger_expense'):
             r = L.make_draft(DB, f, call, p['extraction'], u, today()); s = r.get('say') or r.get('ask')
-            if i == 'ledger_sale' and r.get('draft_id') and RI.parse_ml(u): s = L.readback_ml(p['extraction'])  # Manglish/Malayalam input: PRD sample wording (unverified Malayalam)
+            if i == 'ledger_sale' and r.get('draft_id') and RI.parse_ml(u) and RI.is_malayalam_input(u): s = L.readback_ml(p['extraction'])  # Manglish/Malayalam input: PRD sample wording (unverified Malayalam)
             return {'intent': i, 'say': s}
         if i == 'query_balance': return {'intent': i, 'say': L.query_balance(DB, f, p['period'], today())}
         if i == 'scheme_query': return {'intent': i, 'say': (L.scheme_answer(DB, p['scheme']) if SCHEMES_ON else SCHEMES_OFF_MSG)}
