@@ -212,6 +212,35 @@ def readback_hi(ex):
     return 'आपने %s%s %g रुपये में बेचा। क्या इसे सेव करूँ? हाँ या नहीं बोलिए, या सही रकम बोलिए।' % (qty, item, ex['amount_inr'])
 
 
+_LOC = {
+ 'Okay, not saved.': {'hi': 'ठीक है, सेव नहीं किया।', 'ml': 'ശരി, സേവ് ചെയ്തില്ല.'},
+ 'Okay, reminder not saved.': {'hi': 'ठीक है, रिमाइंडर सेव नहीं किया।', 'ml': 'ശരി, റിമൈൻഡർ സേവ് ചെയ്തില്ല.'},
+ 'Please say yes to save, no to cancel, or say the correct amount.': {'hi': 'कृपया सेव के लिए हाँ, रद्द करने के लिए नहीं, या सही रकम बोलिए।', 'ml': 'സേവ് ചെയ്യാൻ അതെ, റദ്ദാക്കാൻ ഇല്ല, അല്ലെങ്കിൽ ശരിയായ തുക പറയൂ.'},
+ 'Please say only yes to save, no to cancel, or the correct amount.': {'hi': 'कृपया सिर्फ़ सेव के लिए हाँ, रद्द करने के लिए नहीं, या सही रकम बोलिए।', 'ml': 'സേവ് ചെയ്യാൻ അതെ, റദ്ദാക്കാൻ ഇല്ല, അല്ലെങ്കിൽ ശരിയായ തുക മാത്രം പറയൂ.'},
+ 'I heard more than one amount. Please say yes, or say the one correct amount.': {'hi': 'मैंने एक से ज़्यादा रकम सुनी। हाँ बोलिए, या एक सही रकम बोलिए।', 'ml': 'ഒന്നിലധികം തുക കേട്ടു. അതെ എന്ന് പറയൂ, അല്ലെങ്കിൽ ശരിയായ ഒരു തുക പറയൂ.'},
+ 'I did not understand. Say a sale, an expense, or ask for your balance.': {'hi': 'मैं समझ नहीं पाया। बिक्री या खर्च बोलिए, या बैलेंस पूछिए।', 'ml': 'മനസ്സിലായില്ല. വിൽപ്പനയോ ചെലവോ പറയൂ, അല്ലെങ്കിൽ ബാലൻസ് ചോദിക്കൂ.'},
+ 'There is nothing waiting to confirm.': {'hi': 'पुष्टि के लिए कुछ बाकी नहीं है।', 'ml': 'സ്ഥിരീകരിക്കാൻ ഒന്നുമില്ല.'},
+ 'Nothing is waiting to confirm.': {'hi': 'पुष्टि के लिए कुछ बाकी नहीं है।', 'ml': 'സ്ഥിരീകരിക്കാൻ ഒന്നുമില്ല.'},
+}
+_LINE = re.compile(r'For (\S+) to (\S+), sales (Rs [\d,.]+), expenses (Rs [\d,.]+), balance (Rs -?[\d,.]+) from (\d+) saved records\.')
+def localize(say, lang):
+    """Fixed-phrase translation of the keyless demo's replies into Hindi ('hi') or Malayalam ('ml'). Wording is not reviewed by a native speaker. Unknown text and English are returned unchanged."""
+    if lang not in ('hi', 'ml') or not say: return say
+    if say in _LOC: return _LOC[say][lang]
+    m = re.fullmatch(r'You sold (?:([\d.]+) (\S+) )?(.+) for Rs ([\d,.]+) on [\d-]+\. Save this\? Say yes or no, or say the correct amount\.', say)
+    if m and lang == 'hi':
+        q, u, item, amt = m.groups(); return readback_hi({'type': 'sale', 'item': item, 'quantity': float(q) if q else None, 'unit': u, 'amount_inr': float(amt.replace(',', ''))})
+    m = re.fullmatch(r'You spent Rs ([\d,.]+) on (?:([\d.]+) (\S+) )?(.+) on [\d-]+\. Save this\? Say yes or no, or say the correct amount\.', say)
+    if m and lang == 'hi':
+        amt, q, u, item = m.groups(); return readback_hi({'type': 'expense', 'item': item, 'amount_inr': float(amt.replace(',', ''))})
+    m = _LINE.search(say)
+    if m:
+        a, b, s, e, bal, n = m.groups()
+        t = ('%s से %s तक: बिक्री %s, खर्च %s, बैलेंस %s, %s सेव रिकॉर्ड से।' if lang == 'hi' else '%s മുതൽ %s വരെ: വിൽപ്പന %s, ചെലവ് %s, ബാലൻസ് %s, %s സേവ് ചെയ്ത രേഖകളിൽ നിന്ന്.') % (a, b, s, e, bal, n)
+        return say[:m.start()].replace('Saved. ', 'सेव हो गया। ' if lang == 'hi' else 'സേവ് ചെയ്തു. ') + t + say[m.end():]
+    return say
+
+
 def readback(c, d):
     verb = 'sold' if c['type'] == 'sale' else 'spent on'
     qty = ('%g %s ' % (c['quantity'], c['unit'] or '')).replace('  ', ' ') if c['quantity'] else ''
