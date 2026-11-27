@@ -36,6 +36,12 @@ def is_hindi_input(utt):
     t = (utt or '').lower()
     return bool(re.search(r'[\u0900-\u097f]|\b(becha|bechaa|bechi|kharch|kharcha|kharida)\b', t))
 
+def input_lang(utt):
+    """'ml' for Malayalam script or Manglish sale verbs, 'hi' for Hindi, else None (English or no marker)."""
+    if is_malayalam_input(utt): return 'ml'
+    if is_hindi_input(utt): return 'hi'
+    return None
+
 def parse_ml(utt):
     """Fail closed: Manglish or Malayalam-script ledger line. Returns None unless exactly one digit amount and one clear verb."""
     t = re.sub(r'(rupees?|roopa|rs)-?k\b', r'\1', (utt or '').lower().translate(_MLD))
