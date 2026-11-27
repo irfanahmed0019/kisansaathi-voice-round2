@@ -37,26 +37,26 @@ def route(path, b):
             except Exception: pass
             raise
 
-LLM_KEY = os.environ.get('GROQ_API_KEY', ''); LLM_ON = os.environ.get('LLM_ON') == '1' and bool(LLM_KEY)
-LLM_MODEL = os.environ.get('LLM_MODEL', 'openai/gpt-oss-20b'); LLM_LOG = []; LLM_HIST = {}
-LLM_URL = (os.environ.get('KS_LLM_URL') if os.environ.get('KS_TEST_MODE') == '1' else None) or 'https://api.groq.com/openai/v1/chat/completions'
+LLM_KEY = os.environ.get('SARVAM_API_KEY', ''); LLM_ON = os.environ.get('LLM_ON') == '1' and bool(LLM_KEY)
+LLM_MODEL = os.environ.get('LLM_MODEL', 'sarvam-105b-conversations'); LLM_LOG = []; LLM_HIST = {}
+LLM_URL = (os.environ.get('KS_LLM_URL') if os.environ.get('KS_TEST_MODE') == '1' else None) or 'https://api.sarvam.ai/v1/chat/completions'
 LLM_SYSTEM = ("You are KisanSaathi, a friendly voice helper for Indian farmers. You are an AI, not a person. Reply in one or two short, plain sentences, in the same language the farmer used (English, Hindi or Malayalam). "
     "You can only help with: noting sales and expenses, telling the money balance, and explaining a few government schemes. You cannot save, change or delete anything yourself, so never say that something was saved, recorded or deleted. "
     "If the farmer wants to note a sale or expense, tell them to say it like: I sold 50 kg onion for 900 rupees. "
     "Do not give weather, crop, pest, medicine, market price or legal advice and never invent facts; say you cannot help with that yet. Greetings and small talk are fine; answer them naturally and briefly.")
 _LLM_BAD = re.compile(r"\b(saved|recorded|stored|deleted|removed|updated|added to your ledger)\b", re.I)
 def llm_chat(key, text):
-    """Free-tier chat reply for non-ledger talk in the public sample only. It returns text only and can never save anything: ledger writes stay with the deterministic parser and the farmer's own yes. None means: use the fixed fallback."""
+    """Chat reply (Sarvam, paid from free signup credits only; a 402 just falls back) for non-ledger talk in the public sample only. It returns text only and can never save anything: ledger writes stay with the deterministic parser and the farmer's own yes. None means: use the fixed fallback."""
     import urllib.request
     if not LLM_ON or not text or len(text) > 400: return None
     now = time.time(); LLM_LOG[:] = [t for t in LLM_LOG if now - t < 86400]
     if len(LLM_LOG) >= 300 or sum(1 for t in LLM_LOG if now - t < 60) >= 10: return None
     hist = LLM_HIST.setdefault(key, [])
     msgs = [{'role': 'system', 'content': LLM_SYSTEM}] + hist[-6:] + [{'role': 'user', 'content': text}]
-    body = json.dumps({'model': LLM_MODEL, 'messages': msgs, 'max_tokens': 500, 'temperature': 0.5, 'reasoning_effort': 'low'}).encode()
-    req = urllib.request.Request(LLM_URL, body, {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + LLM_KEY, 'User-Agent': 'kisansaathi/1'})
+    body = json.dumps({'model': LLM_MODEL, 'messages': msgs, 'max_tokens': 400, 'temperature': 0.5}).encode()
+    req = urllib.request.Request(LLM_URL, body, {'Content-Type': 'application/json', 'api-subscription-key': LLM_KEY, 'User-Agent': 'kisansaathi/1'})
     LLM_LOG.append(now)
-    try:  # one attempt, no retry: a failed or throttled call falls back to the fixed reply
+    try:  # one attempt, no retry: a failed, throttled or out-of-credits (402) call falls back to the fixed reply
         j = json.loads(urllib.request.urlopen(req, timeout=12).read()); out = ' '.join((j['choices'][0]['message'].get('content') or '').split())[:320]
     except Exception: return None
     if not out or _LLM_BAD.search(out): return None
