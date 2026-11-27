@@ -228,6 +228,16 @@ try:
     check(_c['orgId'] == _ORG and _c['token'] == {'tag': 'public', 'restrictions': {'allowedAssistantIds': ['c36937f5-e771-49f7-853b-65acca5f351e']}} and 0 < _c['exp'] - time.time() <= 300, 'jwt variant: orgId, public tag, one assistant, exp within 5 minutes')
     check(MOCK['gets'][-1]['auth'] == 'Bearer sk-synthetic' and len(MOCK['gets']) > g0, 'jwt variant: read-only assistant limit check still uses the key, not the JWT')
 finally: p.terminate(); p.wait(); os.environ.pop('VAPI_ORG_ID', None)
+# mock parser: currency and particle words must not leak into the item name, and real item words must survive
+import rules_intent as _RI
+def _it(u): return (_RI.parse_ml(u) or {}).get('extraction', {}).get('item')
+check(_it('innu 20 kilo vazhakka 800 rupakku vittu') == 'vazhakka', 'item: Manglish "rupakku" is not part of the item')
+check(_it('gubbi 300 rupaye ka beej kharida') == 'gubbi beej', 'item: Hindi particle "ka" dropped, other words kept')
+check(_it('aaj 500 rupaye ka tamatar becha') == 'tomato', 'item: time word aaj and particle dropped, tamatar mapped')
+check(_it('kala 40 kilo kakri 500 rupakku vittu') == 'kala kakri', 'item: words that merely start with ka/ki/ke are kept')
+check(_it('maine 50 kilo pyaz 900 rupaye mein becha') == 'onion', 'item: Hindi sale line unchanged')
+check(_it('10 kilo kela 100 rupaykku vitt') == 'kela', 'item: "rupaykku" variant stripped')
+check(_RI.parse('मैंने 300 रुपये का खाद खरीदा', False)['extraction']['item'] == 'fertilizer', 'item: Devanagari particle का dropped')
 # concurrency: many different tokens racing on separate connections must pass the cap of 3 exactly, every round
 import threading
 sys.path.insert(0, '.'); import ledger_core as L
