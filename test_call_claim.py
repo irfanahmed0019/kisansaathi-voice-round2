@@ -454,4 +454,32 @@ check(_st('I am going to sell onion') is None and _st('I am fine') is None, 'I a
 check('cannot answer weather' in (_st('what is the weather today') or ''), 'weather is declined honestly, not guessed')
 check(_st('blah blah random words here') is None, 'unknown text still falls through to the fallback')
 
+# ---- chat model (free tier) for non-ledger talk: mocked server, no network, no key
+_LREQ = []
+class _LH(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        b = json.loads(self.rfile.read(int(self.headers['Content-Length']))); _LREQ.append(b); u = b['messages'][-1]['content']
+        if 'boom' in u: self.send_response(500); self.end_headers(); return
+        r = 'I saved your sale.' if 'savething' in u else 'Hello Irfan, turns=%d' % len(b['messages'])
+        d = json.dumps({'choices': [{'message': {'content': r}}]}).encode(); self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
+    def log_message(self, *a): pass
+_ls = http.server.ThreadingHTTPServer(('127.0.0.1', 8183), _LH); threading.Thread(target=_ls.serve_forever, daemon=True).start()
+_lenv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=tempfile.mktemp(), PORT='8184', KS_TEST_MODE='1', KS_LLM_URL='http://127.0.0.1:8183/x', GROQ_API_KEY='k', LLM_ON='1')
+_lp = subprocess.Popen([sys.executable, 'adapter.py'], env=_lenv)
+try:
+    time.sleep(2)
+    def _say(t): return post_dash(8184, 'say', {'utterance': t}, '')
+    s1, r1 = _say('hi my name is Irfan'); s2, r2 = _say('and what is your job')
+    check(r1.get('intent') == 'chat' and 'Hello Irfan' in r1.get('say', ''), 'chat model answers small talk ' + str(r1))
+    check('turns=4' in r2.get('say', ''), 'chat model sees earlier turns ' + str(r2))
+    check(_LREQ[0]['messages'][0]['role'] == 'system' and 'never say that something was saved' in _LREQ[0]['messages'][0]['content'], 'system prompt forbids claiming saves')
+    s3, r3 = _say('savething')
+    check(r3.get('intent') != 'chat' and 'saved' not in r3.get('say', '').lower(), 'model text claiming a save is dropped ' + str(r3))
+    s4, r4 = _say('boom')
+    check(s4 == 200 and 'did not understand' in r4.get('say', ''), 'model failure falls back to the fixed reply ' + str(r4))
+    n = len(_LREQ); s5, r5 = _say('I sold 50 kg onion for 900 rupees')
+    check(r5.get('intent') == 'ledger_sale' and 'Save this?' in r5.get('say', '') and len(_LREQ) == n, 'ledger lines never reach the model and still need a yes ' + str(r5))
+finally:
+    _lp.terminate(); _lp.wait(); _ls.shutdown()
+
 print('call claim tests passed:', ok)
