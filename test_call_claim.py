@@ -445,4 +445,13 @@ try:
 finally:
     _pt.terminate(); _pt.wait(); _ths.shutdown()
 
+# ---- small talk: greetings and a stated name get a plain reply; ledger lines and unknown text are untouched
+_st = _RI.smalltalk
+check('Nice to meet you, Irfan' in (_st('hi my name is Irfan') or ''), 'name greeting is answered with the name')
+check((_st('hello') or '').startswith('Hello!'), 'plain greeting is answered')
+check(_st('I sold 50 kg onion for 900 rupees') is None and _st('What is my balance?') is None and _st('yes') is None, 'ledger lines and yes are not small talk')
+check(_st('I am going to sell onion') is None and _st('I am fine') is None, 'I am + a non-name word is not taken as a name')
+check('cannot answer weather' in (_st('what is the weather today') or ''), 'weather is declined honestly, not guessed')
+check(_st('blah blah random words here') is None, 'unknown text still falls through to the fallback')
+
 print('call claim tests passed:', ok)
