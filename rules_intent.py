@@ -57,7 +57,7 @@ def parse_ml(utt):
     if len(nums) != 1: return None
     amount = float(nums[0].replace(',', ''))
     if amount <= 0: return None
-    words = [w for w in re.findall(r"[a-z\u0900-\u097f\u0d00-\u0d7f]+", t) if not re.match('(' + _SOLD + '|' + _SPENT + '|' + _UNIT + r'|rupee|roopa|rs$|ഉറുപ്പിക|രൂപ|रुपये|रुपया|रुपए|किए|किया|kiya|kiye|मैंने|ruppe|rupaye|maine|(?:में|पर|को|के|लिए|mein|par)$|njan|ഞാൻ|innu|ഇന്ന്|for$|of$|ente$|എന്റെ|k$)', w)]
+    words = [w for w in re.findall(r"[a-z\u0900-\u097f\u0d00-\u0d7f]+", t) if not re.match('(' + _SOLD + '|' + _SPENT + '|' + _UNIT + r'|rupee|roopa|rs$|ഉറുപ്പിക|രൂപ|रुपये|रुपया|रुपए|किए|किया|kiya|kiye|मैंने|ruppe|rupaye|maine|(?:में|पर|को|के|लिए|mein|par)$|njan|ഞാൻ|innu|ഇന്ന്|for$|of$|ente$|എന്റെ|k$|(?:rupa|roopa|rupay|roopay)kku$|(?:ka|ki|ke|का|की|aaj|kal|आज|कल|innale|ഇന്നലെ)$)', w)]  # currency dative (rupakku) and Hindi possessive particles (ka/ki/ke) are not part of the item name; anchored so item words that merely start with these letters are kept
     item = ' '.join(_ITEMMAP.get(w, w) for w in words[:3]) or None
     if not item: return None
     if sold: return {'intent': 'ledger_sale', 'extraction': {'type': 'sale', 'item': item, 'quantity': q, 'unit': u, 'amount_inr': amount}}
