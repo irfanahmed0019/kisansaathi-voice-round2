@@ -1,0 +1,16 @@
+# One command: docker compose up --build   then open http://localhost:8090
+# No keys needed. This starts the labelled sample (demo) farmer with a local SQLite file.
+# Voice calls (Vapi) and Postgres are optional extras that stay off unless you set their variables.
+services:
+  kisansaathi:
+    build: .
+    ports:
+      - "8090:8090"
+    environment:
+      MODE: demo
+      PORT: "8090"
+      DB_PATH: /data/ledger.db
+    volumes:
+      - kisansaathi-data:/data
+volumes:
+  kisansaathi-data:
