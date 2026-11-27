@@ -1,0 +1,15 @@
+# Render Blueprint for the KisanSaathi keyless demo (MODE=demo, sample data only).
+# Free plan, no secrets, no keys. Deploys only after this repo's GitHub Actions checks pass.
+# The sample ledger lives in /tmp on the free plan, so it resets whenever the service restarts.
+services:
+  - type: web
+    name: kisansaathi-demo
+    runtime: docker
+    plan: free
+    autoDeployTrigger: checksPass
+    healthCheckPath: /call/ping
+    envVars:
+      - key: MODE
+        value: demo
+      - key: DB_PATH
+        value: /tmp/ledger.db
