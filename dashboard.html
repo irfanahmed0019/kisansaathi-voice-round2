@@ -48,18 +48,18 @@ input{padding:9px 10px;border:1px solid #c5cfb5;border-radius:10px;font:inherit;
 <div class="k-ft"><button class="k-end" id="ksend">End call</button></div></div>
 <script>
 (function(){var ov=document.getElementById("ksov"),sub=document.getElementById("kssub"),st=document.getElementById("ksst"),av=document.getElementById("ksav"),tm=document.getElementById("kstm"),btn=document.getElementById("ksend");
-var t0=0,tick=null,busy=0,ended=0,lastBot="",poll=null;
-function add(w,x){x=(x||"").trim();if(!x)return;if(w==="b"){if(x===lastBot)return;lastBot=x}var d=document.createElement("div");d.className="k-m k-"+w;var s=document.createElement("small");s.textContent=w==="b"?"KisanSaathi":"You";var p=document.createElement("span");p.textContent=x;d.appendChild(s);d.appendChild(p);sub.appendChild(d);sub.scrollTop=sub.scrollHeight}
+var t0=0,tick=null,busy=0,ended=0,lastBot="",lastUser="",lastUserT=0,poll=null;
+function add(w,x){x=(x||"").trim();if(!x)return;if(w==="b"){if(x===lastBot)return;lastBot=x}else{var nw=Date.now();if(x===lastUser&&nw-lastUserT<4000)return;lastUser=x;lastUserT=nw}var d=document.createElement("div");d.className="k-m k-"+w;var s=document.createElement("small");s.textContent=w==="b"?"KisanSaathi":"You";var p=document.createElement("span");p.textContent=x;d.appendChild(s);d.appendChild(p);sub.appendChild(d);sub.scrollTop=sub.scrollHeight}
 function setSt(x,c){st.textContent=x;av.className="k-av"+(c?" k-"+c:"")}
 function speaking(){try{return window.speechSynthesis&&(speechSynthesis.speaking||speechSynthesis.pending)}catch(e){return false}}
 function fmt(n){return Math.floor(n/60)+":"+("0"+n%60).slice(-2)}
-function show(){ov.className="on";document.body.style.overflow="hidden";sub.innerHTML="";lastBot="";ended=0;btn.textContent="End call";btn.className="k-end";t0=Date.now();clearInterval(tick);tick=setInterval(function(){tm.textContent=fmt(Math.floor((Date.now()-t0)/1000))},1000);clearInterval(poll);poll=setInterval(upd,350);setSt("Connecting","")}
+function show(){ov.className="on";document.body.style.overflow="hidden";sub.innerHTML="";lastBot="";lastUser="";ended=0;btn.textContent="End call";btn.className="k-end";t0=Date.now();clearInterval(tick);tick=setInterval(function(){tm.textContent=fmt(Math.floor((Date.now()-t0)/1000))},1000);clearInterval(poll);poll=setInterval(upd,350);setSt("Connecting","")}
 function hide(){ov.className="";document.body.style.overflow="";clearInterval(tick);clearInterval(poll)}
 function finish(){if(ended)return;ended=1;var n="";try{var sm=document.querySelector(".callbtn");sm=sm&&sm.parentElement&&sm.parentElement.querySelector("small");n=sm?sm.textContent:""}catch(e){}setSt("Call ended","");if(n&&/ended|busy/i.test(n))add("b",n);btn.textContent="Back to website";btn.className="k-back";clearInterval(tick);clearInterval(poll)}
 function upd(){if(ended)return;if(!window.__ksCall){if(Date.now()-t0>1500)finish();return}if(busy)return setSt("Thinking","");if(speaking())return setSt("KisanSaathi is speaking","sp");setSt("Listening, speak now","li")}
 window.__ksOpenCall=function(){show();if(!window.__ksCall&&window.__ksToggle)window.__ksToggle()};
 btn.onclick=function(){if(ended){hide();return}try{if(window.__ksCall&&window.__ksToggle)window.__ksToggle()}catch(e){}finish();hide()};
-var of=window.fetch;window.fetch=function(u,o){var isSay=typeof u==="string"&&/\/dash\/say$/.test(u);if(isSay&&ov.className==="on"){try{var b=JSON.parse(o.body);add("u",b.utterance)}catch(e){}busy=1}
+var of=window.fetch;window.fetch=function(u,o){var isTr=typeof u==="string"&&/\/dash\/transcribe$/.test(u);if(isTr&&ov.className==="on"){busy=1;var pt=of.apply(this,arguments);pt.then(function(r){return r.clone().json()}).then(function(j){busy=0;if(j&&j.text)add("u",j.text)}).catch(function(){busy=0});return pt}var isSay=typeof u==="string"&&/\/dash\/say$/.test(u);if(isSay&&ov.className==="on"){try{var b=JSON.parse(o.body);add("u",b.utterance)}catch(e){}busy=1}
 var p=of.apply(this,arguments);if(isSay&&ov.className==="on"){p.then(function(r){return r.clone().json()}).then(function(j){busy=0;add("b",j.say||j.error)}).catch(function(){busy=0})}return p};
 var os=window.speechSynthesis&&speechSynthesis.speak;if(os){speechSynthesis.speak=function(a){try{if(ov.className==="on")add("b",a.text)}catch(e){}return os.apply(this,arguments)}}
 })();
