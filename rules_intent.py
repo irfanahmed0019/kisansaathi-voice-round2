@@ -146,3 +146,30 @@ def parse(utt, waiting):
     if re.search(r'horticulture mission|\bmidh\b', t): return {'intent': 'scheme_query', 'scheme': 'midh-kerala'}
     if re.search(r'\bschemes?\b|kusum|\byojana\b|പദ്ധതി|paddhathi', t): return {'intent': 'scheme_query', 'scheme': ''}
     return {'intent': 'other'}
+
+
+# ---- small talk (rule based, NOT a language model) ----
+_CAN = 'I can note your sales and expenses, tell you your balance, and explain government schemes. What would you like to do?'
+_NAME = re.compile(r"(?:my name is|i am called|i'm called|this is|i am|i'm|mera naam|मेरा नाम|ente peru|എന്റെ പേര്)\s+([A-Za-z\u0900-\u097F\u0D00-\u0D7F]{2,24})(?:\s+(?:hai|है|aanu|ആണ്))?", re.I)
+_NOTNAME = {'a', 'an', 'the', 'fine', 'good', 'ok', 'okay', 'well', 'here', 'sorry', 'happy', 'not', 'doing', 'farmer', 'from', 'going', 'looking', 'trying', 'want', 'new', 'very', 'so', 'back', 'ready'}
+_GREET = re.compile(r"\b(hi|hii+|hello|hey|namaste|namaskar|namaskaram|good\s+(?:morning|afternoon|evening|night))\b|नमस्ते|नमस्कार|हेलो|हैलो|നമസ്കാരം|ഹലോ|ഹായ്", re.I)
+def smalltalk(utt):
+    """Short, fixed replies for greetings, a stated name, thanks, goodbye, 'who are you' and 'what can you do'. Returns None for anything else. Rules only: it does not understand free conversation."""
+    t = (utt or '').strip()
+    if not t or len(t) > 160: return None
+    low = t.lower()
+    m = _NAME.search(t)
+    if m and m.group(1).lower() not in _NOTNAME:
+        n = m.group(1); n = n[:1].upper() + n[1:] if n.isascii() else n
+        return 'Nice to meet you, %s. %s' % (n, _CAN)
+    if re.search(r"\bhow are you\b|\bhow r u\b|\bkaise ho\b|\bsukham\b|\bsughamano\b|कैसे हो|സുഖമാണോ", low): return "I am doing well, thank you. How can I help with your farm money today?"
+    if re.search(r"\bthank(s| you)?\b|\bdhanyavad\b|धन्यवाद|നന്ദി|\bnanni\b", low): return "You are welcome."
+    if re.search(r"\b(bye|goodbye|good bye|see you|alvida)\b|अलविदा|ബൈ", low): return "Goodbye. Tap Open call whenever you need me."
+    if re.search(r"who are you|what are you|your name|aap kaun|नाम क्या|what can you do|what do you do|can you help|\bhelp\b|how do(es)? (this|it) work|कैसे काम", low): return "I am KisanSaathi, a farm helper. " + _CAN
+    if _GREET.search(t) and len(t.split()) <= 6:
+        if is_hindi_input(t) and not is_malayalam_input(t): return "नमस्ते! मैं किसानसाथी हूँ। बिक्री या खर्च बताइए, या बैलेंस पूछिए।"
+        if re.search(r'[\u0D00-\u0D7F]', t): return "നമസ്കാരം! ഞാൻ കിസാൻസാഥി. വിൽപ്പനയോ ചെലവോ പറയൂ, അല്ലെങ്കിൽ ബാലൻസ് ചോദിക്കൂ."
+        return "Hello! I am KisanSaathi. " + _CAN
+    if re.search(r"\b(weather|rain|forecast|monsoon|crop (?:guide|advice)|which crop|pest|disease|fertili[sz]er (?:to use|advice)|market price|mandi price)\b", low):
+        return "I cannot answer weather, crop advice or market prices yet. " + _CAN
+    return None
