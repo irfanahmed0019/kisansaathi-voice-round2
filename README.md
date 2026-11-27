@@ -28,8 +28,21 @@ Models only extract fields. The amount must have been said by the farmer (digits
 This repository is a snapshot of code written between 19 and 27 Nov 2026 in the private repo `kisansaathi-backend-private`, whose full commit history is kept there. This repo was created on 27 Nov 2026 for Round 2. The Round 2 additions are the Docker setup, CI, the keyless demo start with seeded sample data, spoken-number grounding, the confirmation fixes, bundled React, a fix for a dashboard refresh race, and Hindi/Malayalam replies for the keyless demo parser. Commit history in this repo starts on 27 Nov 2026 and does not show the earlier work.
 
 ## Known limits
-- A live end-to-end voice call has not yet passed a full test. The "Stop talking" button is implemented against the Vapi SDK but not yet verified on a live call.
-- Scheme answers and reminders are simple. Reminders show while the page is open; no calls, SMS or push are sent.
+Mapped to the product requirements (PRD v1.0 and v2). "Tested" means automated tests against local mock providers, not a live call.
+
+| Requirement | State |
+|---|---|
+| Voice ledger with confirm-before-save | Built. Typed path tested (199 tests). Real voice never passed a full call yet. |
+| Financial queries (spend, sales, balance) | Built and tested on typed input. |
+| Government schemes with sources | Built. Small static sample base, source-linked, not a live government API. |
+| Reminders | Built. Show only while the page is open; the in-app incoming call is simulated and labelled. No SMS, push or real calls. |
+| Dashboard and Excel export | Built, deployed, tested. |
+| Hindi, Malayalam, English | Typed demo replies tested. Malayalam voice quality and Telugu-script transcripts unverified. |
+| Farmer authenticator onboarding | Built (enroll, confirm, spoken code gate). Tested locally over HTTP with mock providers. Not exercised on the live service, which needs a farmer key. |
+| Web voice call through Vapi and n8n | Built. Cold start, one-use call gate and server-signed token are mock-tested. Real audio, mic echo, "Stop talking" and a real Vapi to n8n payload are unverified. Whether Vapi accepts the server-signed token on its web-call endpoint is unverified. |
+| Phone-number calling (PSTN) | Not built. Vapi's free tier gives no Indian number; needs a paid plan. |
+| Weather or crop guidance | Not in the PRD, not built. |
+| Real bank transfers or government databases | Out of scope by design. |
 
 ## CI and deployment (honest state)
 - CI (`.github/workflows/ci.yml`, GitHub Actions) runs the regression suite and a keyless `docker compose up` check on every push.
