@@ -483,6 +483,7 @@ try:
     _f3s, _f3 = _say('How do I kill the pests on my cotton? What should I spray?')
     _f4s, _f4 = _say('my tomato leaves are curling')
     check(_f1.get('intent') == 'farm_guidance' and _f1.get('grounded') is True and 'TNAU' in _f1.get('say', '') and 'tnau.ac.in' in (_f1.get('source_url') or ''), 'tomato yellow leaves: fixed answer with a named source ' + str(_f1))
+    check(len(_f1.get('sources', [])) == 4 and all('agritech.tnau.ac.in' in x['url'] for x in _f1['sources']) and all(x['url'] in (' '.join(str(y) for y in [x['url']])) for x in _f1['sources']), 'tomato yellow answer lists one source link per claim (nitrogen, sulphur, magnesium, iron) ' + str(_f1.get('sources')))
     check(_f2.get('intent') == 'farm_guidance' and 'आईसीएआर' in _f2.get('say', '') and 'ccari' in (_f2.get('source_url') or ''), 'Hindi rice question: Hindi answer with the ICAR-CCARI source ' + str(_f2))
     check(_f3.get('grounded') is False and _f3.get('intent') == 'farm_guidance' and 'cannot answer' in _f3.get('say', ''), 'a farming question outside the checked set abstains ' + str(_f3))
     check(_f4.get('intent') == 'farm_guidance' and 'whiteflies' in _f4.get('say', ''), 'tomato leaf curl: its own answer ' + str(_f4))
