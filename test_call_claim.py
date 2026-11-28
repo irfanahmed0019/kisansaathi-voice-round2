@@ -500,6 +500,9 @@ try:
     check(_i2.get('intent') == 'ledger_sale' and _i4.get('grounded') is not True, 'a ledger turn ends the open farming follow-up and a stale reply is not captured ' + str((_i2.get('intent'), _i4)))
     _j1s, _j1 = _say('मेरे टमाचर के पत्ते पीले हो रहे हैं')
     check(_j1.get('grounded') is True and _j1.get('intent') == 'farm_guidance', 'Hindi speech-recognition spelling variant of tomato (observed from a real recognition run) still reaches the grounded answer ' + str(_j1))
+    _k1s, _k1 = _say('मेरे आम के पत्ते पीले हो रहे हैं'); _k2s, _k2 = _say('टमाटर की कीमत क्या है'); _k3s, _k3 = _say('मेरे टमाचर के पत्ते मुड़ रहे हैं')
+    check(_k1.get('grounded') is not True and _k2.get('grounded') is not True, 'the tomato spelling aliases do not widen scope: another crop, or a tomato question with no leaf problem, is not answered as a checked case ' + str((_k1.get('say'), _k2.get('say'))))
+    check(_k3.get('grounded') is True and 'whitefly' in _k3.get('say', '').lower() or _k3.get('grounded') is True and 'सफ़ेद मक्खी' in _k3.get('say', ''), 'the variant spelling also reaches the leaf-curl case when the problem is curling ' + str(_k3.get('say')))
     check(all(w not in (_f1.get('say', '') + _f2.get('say', '') + _f4.get('say', '')).lower() for w in ('urea', 'dose', 'kg/ha', 'spray 1')), 'grounded answers carry no chemical names or doses')
     _say('I sold 20 kg rice for 500 rupees'); _p = _cnt(); _say('boom'); 
     check(_cnt() == _p, 'a pending unconfirmed draft is not changed or saved by a later chat turn ' + str((_p, _cnt())))
