@@ -477,11 +477,22 @@ try:
     _sq2 = __import__('sqlite3').connect(_ldb); _cnt = lambda: tuple(_sq2.execute('select count(*) from ' + x).fetchone()[0] for x in ('transactions', 'dialog', 'reminders'))
     _c0 = _cnt(); _say('tell me something nice'); _c1 = _cnt()
     check(_c0 == _c1 and r2.get('intent') == 'chat', 'a chat-model turn (with the commit before the model call) writes no ledger, draft, dialog or reminder rows ' + str((_c0, _c1)))
+    _n0 = len(_LREQ)
+    _f1s, _f1 = _say('The leaves of my tomato plants are turning yellow. What should I do?')
+    _f2s, _f2 = _say('मेरे धान की पत्तियाँ पीली हो रही हैं, क्या करूँ?')
+    _f3s, _f3 = _say('How do I kill the pests on my cotton? What should I spray?')
+    _f4s, _f4 = _say('my tomato leaves are curling')
+    check(_f1.get('intent') == 'farm_guidance' and _f1.get('grounded') is True and 'TNAU' in _f1.get('say', '') and 'tnau.ac.in' in (_f1.get('source_url') or ''), 'tomato yellow leaves: fixed answer with a named source ' + str(_f1))
+    check(_f2.get('intent') == 'farm_guidance' and 'आईसीएआर' in _f2.get('say', '') and 'ccari' in (_f2.get('source_url') or ''), 'Hindi rice question: Hindi answer with the ICAR-CCARI source ' + str(_f2))
+    check(_f3.get('grounded') is False and _f3.get('intent') == 'farm_guidance' and 'cannot answer' in _f3.get('say', ''), 'a farming question outside the checked set abstains ' + str(_f3))
+    check(_f4.get('intent') == 'farm_guidance' and 'whiteflies' in _f4.get('say', ''), 'tomato leaf curl: its own answer ' + str(_f4))
+    check(len(_LREQ) == _n0, 'farming questions never reach the model')
+    check(all(w not in (_f1.get('say', '') + _f2.get('say', '') + _f4.get('say', '')).lower() for w in ('urea', 'dose', 'kg/ha', 'spray 1')), 'grounded answers carry no chemical names or doses')
     _say('I sold 20 kg rice for 500 rupees'); _p = _cnt(); _say('boom'); 
     check(_cnt() == _p, 'a pending unconfirmed draft is not changed or saved by a later chat turn ' + str((_p, _cnt())))
     _n = _sq2.execute("select count(*) from transactions where status='saved'").fetchone()[0] if False else None
     _sp = _LREQ[0]['messages'][0]['content']
-    check('Never name pesticides' in _sp and 'Krishi Vigyan Kendra' in _sp and 'at most three short' in _sp, 'farming guidance prompt: cautious, no chemicals or doses, points to the local office, short for speech')
+    check('must NOT give farming' in _sp and 'Krishi Vigyan Kendra' in _sp, 'model prompt forbids farming advice (grounded answers come only from the fixed guidance)')
     s3, r3 = _say('savething')
     check(r3.get('intent') != 'chat' and 'saved' not in r3.get('say', '').lower(), 'model text claiming a save is dropped ' + str(r3))
     s4, r4 = _say('boom')
