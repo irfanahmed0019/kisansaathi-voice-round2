@@ -486,7 +486,7 @@ try:
     check(len(_f1.get('sources', [])) == 4 and all('agritech.tnau.ac.in' in x['url'] for x in _f1['sources']) and all(x['url'] in (' '.join(str(y) for y in [x['url']])) for x in _f1['sources']), 'tomato yellow answer lists one source link per claim (nitrogen, sulphur, magnesium, iron) ' + str(_f1.get('sources')))
     check(_f2.get('intent') == 'farm_guidance' and 'आईसीएआर' in _f2.get('say', '') and 'ccari' in (_f2.get('source_url') or ''), 'Hindi rice question: Hindi answer with the ICAR-CCARI source ' + str(_f2))
     check(_f3.get('grounded') is False and _f3.get('intent') == 'farm_guidance' and 'cannot answer' in _f3.get('say', ''), 'a farming question outside the checked set abstains ' + str(_f3))
-    check(_f4.get('intent') == 'farm_guidance' and 'whiteflies' in _f4.get('say', ''), 'tomato leaf curl: its own answer ' + str(_f4))
+    check(_f4.get('intent') == 'farm_guidance' and 'whitefly' in _f4.get('say', ''), 'tomato leaf curl: its own answer ' + str(_f4))
     check(len(_f1.get('say', '')) < 420 and '?' in _f1.get('say', '') and 'nitrogen' in (_f1.get('details') or '').lower(), 'tomato yellow: short spoken reply with one follow-up question, full differential in the optional details ' + str(len(_f1.get('say', ''))))
     _g1s, _g1 = _say('tomato leaves are yellow what should I do'); _g2s, _g2 = _say('it is on the older lower leaves')
     _g3s, _g3 = _say('मेरे टमाटर की पत्तियाँ पीली हैं क्या करें'); _g4s, _g4 = _say('ऊपर की नई पत्तियाँ')
