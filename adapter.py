@@ -48,8 +48,15 @@ FARM_KB = [
  {'id': 'tomato_yellow', 'crop': r"tomato|टमाटर", 'issue': r"yellow|पील", 'no': r"curl|मुड़|मरोड़",
   'src': 'TNAU Agritech Portal, tomato deficiencies and disorders',
   'sources': [{'name': 'TNAU: tomato nitrogen', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_nitro.html'}, {'name': 'TNAU: tomato sulphur', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_sul.html'}, {'name': 'TNAU: tomato magnesium', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_magnes.html'}, {'name': 'TNAU: tomato iron', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_iro.html'}],
-  'en': "TNAU's tomato pages describe several look-alike causes of yellow leaves. Nitrogen lack: older leaves turn yellowish green first and the plant looks pale and thin. Sulphur lack looks somewhat similar, but the younger leaves are affected and become stiff and curled downward. Magnesium lack: yellow between the veins with green leaf margins, starting on older leaves and moving up from the base. Iron lack: the veins stay green and the area between them turns yellow, on small young leaves. Because these overlap, I cannot tell which one it is from words alone. Please show a fresh leaf to your Krishi Vigyan Kendra or Krishi Bhavan before treating.",
-  'hi': "टीएनएयू के टमाटर पन्नों में पीली पत्तियों के कई मिलते-जुलते कारण बताए गए हैं। नाइट्रोजन की कमी: पुरानी पत्तियाँ पहले पीली-हरी होती हैं और पौधा फीका और पतला दिखता है। सल्फर की कमी कुछ-कुछ ऐसी ही दिखती है, पर उसमें नई पत्तियाँ प्रभावित होती हैं और अकड़कर नीचे की ओर मुड़ जाती हैं। मैग्नीशियम की कमी: नसों के बीच पीलापन और किनारे हरे, यह पुरानी पत्तियों से शुरू होकर नीचे से ऊपर बढ़ता है। लोहे की कमी: नसें हरी रहती हैं और उनके बीच का हिस्सा पीला होता है, छोटी नई पत्तियों पर। ये लक्षण आपस में मिलते हैं, इसलिए सिर्फ़ बताने से मैं पक्का नहीं कह सकता। इलाज से पहले ताज़ी पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ।"},
+  'en': "TNAU's tomato pages list look-alike causes of yellow leaves: nitrogen, sulphur, magnesium or iron lack. To narrow it down: is the yellowing on the older lower leaves, or on the young top leaves? Please also show a leaf to your Krishi Vigyan Kendra or Krishi Bhavan before treating.",
+  'hi': "टीएनएयू के टमाटर पन्नों में पीली पत्तियों के मिलते-जुलते कारण बताए गए हैं: नाइट्रोजन, सल्फर, मैग्नीशियम या लोहे की कमी। समझने के लिए बताइए: पीलापन नीचे की पुरानी पत्तियों पर है या ऊपर की नई पत्तियों पर? इलाज से पहले पत्ती कृषि विज्ञान केंद्र या कृषि भवन को भी दिखाएँ।",
+  'ask': True,
+  'details_en': "TNAU's tomato pages describe several look-alike causes of yellow leaves. Nitrogen lack: older leaves turn yellowish green first and the plant looks pale and thin. Sulphur lack looks somewhat similar, but the younger leaves are affected and become stiff and curled downward. Magnesium lack: yellow between the veins with green leaf margins, starting on older leaves and moving up from the base. Iron lack: the veins stay green and the area between them turns yellow, on small young leaves. Because these overlap, I cannot tell which one it is from words alone. Please show a fresh leaf to your Krishi Vigyan Kendra or Krishi Bhavan before treating.",
+  'details_hi': "टीएनएयू के टमाटर पन्नों में पीली पत्तियों के कई मिलते-जुलते कारण बताए गए हैं। नाइट्रोजन की कमी: पुरानी पत्तियाँ पहले पीली-हरी होती हैं और पौधा फीका और पतला दिखता है। सल्फर की कमी कुछ-कुछ ऐसी ही दिखती है, पर उसमें नई पत्तियाँ प्रभावित होती हैं और अकड़कर नीचे की ओर मुड़ जाती हैं। मैग्नीशियम की कमी: नसों के बीच पीलापन और किनारे हरे, यह पुरानी पत्तियों से शुरू होकर नीचे से ऊपर बढ़ता है। लोहे की कमी: नसें हरी रहती हैं और उनके बीच का हिस्सा पीला होता है, छोटी नई पत्तियों पर। ये लक्षण आपस में मिलते हैं, इसलिए सिर्फ़ बताने से मैं पक्का नहीं कह सकता। इलाज से पहले ताज़ी पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ।",
+  'fu': {'old': {'en': "Yellow on the older, lower leaves fits TNAU's description of nitrogen lack (yellowish green leaves, pale plant) or magnesium lack (yellow between the veins with green edges, moving up from the base). I cannot tell which from words alone, so please show a leaf to your Krishi Vigyan Kendra or Krishi Bhavan.",
+                 'hi': "नीचे की पुरानी पत्तियों का पीलापन टीएनएयू के बताए नाइट्रोजन की कमी (पीली-हरी पत्तियाँ, फीका पौधा) या मैग्नीशियम की कमी (नसों के बीच पीलापन, किनारे हरे, नीचे से ऊपर बढ़ता) से मिलता है। सिर्फ़ बताने से मैं पक्का नहीं कह सकता, इसलिए पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ।"},
+        'young': {'en': "Yellow on the young top leaves fits TNAU's description of sulphur lack (leaves stiff and curled downward) or iron lack (veins stay green, yellow between them, small leaves). The pages also say sulphur lack can look like nitrogen lack. I cannot tell which from words alone, so please show a leaf to your Krishi Vigyan Kendra or Krishi Bhavan.",
+                  'hi': "ऊपर की नई पत्तियों का पीलापन टीएनएयू के बताए सल्फर की कमी (पत्तियाँ अकड़कर नीचे मुड़ना) या लोहे की कमी (नसें हरी, बीच में पीला, छोटी पत्तियाँ) से मिलता है। पन्नों में यह भी है कि सल्फर की कमी नाइट्रोजन जैसी दिख सकती है। सिर्फ़ बताने से मैं पक्का नहीं कह सकता, इसलिए पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ।"}}},
  {'id': 'tomato_curl', 'crop': r"tomato|टमाटर", 'issue': r"curl|मुड़|मरोड़",
   'src': 'Access Agriculture factsheet, produced by MSSRF', 'url': 'https://www.accessagriculture.org/managing-tomato-leaf-curl-virus', 'sources': [{'name': 'Access Agriculture / MSSRF: tomato leaf curl', 'url': 'https://www.accessagriculture.org/managing-tomato-leaf-curl-virus'}],
   'en': "Tomato leaf curl is a virus spread by whiteflies, and no product cures it, so prevention matters. A net house for the nursery and a border of cereal crops around the field help keep whiteflies out. I cannot confirm the disease from words alone, so please show a leaf to your Krishi Vigyan Kendra or Krishi Bhavan. Source: Access Agriculture factsheet by MSSRF.",
@@ -67,14 +74,25 @@ FARM_ABSTAIN = {'en': "I only have checked official guidance for yellow leaves o
                 'hi': "मेरे पास सिर्फ़ टमाटर, धान और नारियल की पीली पत्तियों और टमाटर के पत्ता मरोड़ की जाँची हुई सरकारी जानकारी है। इस सवाल का जवाब मैं नहीं दे सकता, कृपया कृषि विज्ञान केंद्र या कृषि भवन से पूछें।"}
 _FARMW = re.compile(r"\b(leaf|leaves|plants?|crops?|trees?|palms?|pests?|insects?|diseases?|fertili[sz]ers?|spray|soil|wilt|spots?|fruits?|seeds?)\b|पत्त|पौध|पेड़|फसल|कीड़|कीट|रोग|खाद|छिड़क|मिट्टी|मुरझा|दाग|फल|बीज", re.I)
 _QW = re.compile(r"\?|\b(what|why|how|should|can|which|is it|help)\b|क्या|क्यों|कैसे|कौन|कब|कर|सकत|रहे", re.I)
+FARM_PEND = {}  # (phone, call) -> entry waiting for the old/young leaf answer
+_OLD = re.compile(r"\b(old|older|lower|bottom|below)\b|पुरान|नीचे|निचली", re.I)
+_YOUNG = re.compile(r"\b(young|younger|new|newer|top|upper|tip)\b|नई|नया|नये|ऊपर|ऊपरी", re.I)
+def farm_followup(key, text):
+    e = FARM_PEND.get(key)
+    if not e: return None
+    FARM_PEND.pop(key, None)
+    t = (text or '')[:200]; lg = 'hi' if re.search(r"[\u0900-\u097F]", t) else 'en'
+    o, y = bool(_OLD.search(t)), bool(_YOUNG.search(t))
+    if o == y: return None
+    return {'say': e['fu']['old' if o else 'young'][lg], 'sources': e['sources'], 'source': e['src']}
 def farm_answer(text):
     """Grounded farming reply for a few checked crop+issue pairs; an explicit abstain for any other farming question; None if it is not a farming question."""
     t = (text or '').strip()
     if not t or len(t) > 300: return None
     low = t.lower(); hi = bool(re.search(r"[\u0900-\u097F]", t)); lg = 'hi' if hi else 'en'
     for e in FARM_KB:
-        if re.search(e['crop'], low) and re.search(e['issue'], low) and not (e.get('no') and re.search(e['no'], low)): return {'id': e['id'], 'say': e[lg], 'source': e['src'], 'url': e['sources'][0]['url'], 'sources': e['sources']}
-    if _FARMW.search(low) and _QW.search(low): return {'id': 'abstain', 'say': FARM_ABSTAIN[lg], 'source': None, 'url': None, 'sources': []}
+        if re.search(e['crop'], low) and re.search(e['issue'], low) and not (e.get('no') and re.search(e['no'], low)): return {'id': e['id'], 'say': e[lg], 'source': e['src'], 'url': e['sources'][0]['url'], 'sources': e['sources'], 'ask': e.get('ask'), 'fu': e.get('fu'), 'details': e.get('details_'+lg)}
+    if _FARMW.search(low) and _QW.search(low): return {'id': 'abstain', 'say': FARM_ABSTAIN[lg], 'source': None, 'url': None, 'sources': [], 'ask': None, 'fu': None, 'details': None}
     return None
 _LLM_BAD = re.compile(r"\b(saved|recorded|stored|deleted|removed|updated|added to your ledger)\b", re.I)
 def llm_chat(key, text):
@@ -136,8 +154,11 @@ def _route0(path, b):
             if not when: return {'intent': i, 'say': 'Which date should I remind you? Say it with the date, for example: remind me to ' + msg + ' on 30 November.'}
             r = L.make_reminder(DB, f, call, msg, when); return {'intent': i, 'say': r.get('say') or r.get('ask'), 'awaiting': True}
         if not waiting:
+            _fk = (b.get('phone'), call); _ff = farm_followup(_fk, u)
+            if _ff: return {'intent': 'farm_guidance', 'say': _ff['say'], 'source': _ff['source'], 'sources': _ff['sources'], 'grounded': True}
             _fa = farm_answer(u)
-            if _fa: return {'intent': 'farm_guidance', 'say': _fa['say'], 'source': _fa['source'], 'source_url': _fa['url'], 'sources': _fa['sources'], 'grounded': _fa['id'] != 'abstain'}
+            if _fa and _fa.get('ask'): FARM_PEND[_fk] = next(x for x in FARM_KB if x['sources'] == _fa['sources']); len(FARM_PEND) > 500 and FARM_PEND.clear()
+            if _fa: return {'intent': 'farm_guidance', 'say': _fa['say'], 'source': _fa['source'], 'source_url': _fa['url'], 'sources': _fa['sources'], 'grounded': _fa['id'] != 'abstain', 'details': _fa.get('details')}
         if not waiting and b.get('_llm'):
             try: DB.commit()  # end the open transaction first: the model call can take seconds and the shared database closes sessions left idle in a transaction
             except Exception: pass
