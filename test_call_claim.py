@@ -498,6 +498,8 @@ try:
     _i1s, _i1 = _say('tomato leaves are yellow what should I do'); _i2s, _i2 = _say('I sold 10 kg onion for 100 rupees'); _i3s, _i3 = _say('no')
     _i4s, _i4 = _say('the older lower leaves')
     check(_i2.get('intent') == 'ledger_sale' and _i4.get('grounded') is not True, 'a ledger turn ends the open farming follow-up and a stale reply is not captured ' + str((_i2.get('intent'), _i4)))
+    _j1s, _j1 = _say('मेरे टमाचर के पत्ते पीले हो रहे हैं')
+    check(_j1.get('grounded') is True and _j1.get('intent') == 'farm_guidance', 'Hindi speech-recognition spelling variant of tomato (observed from a real recognition run) still reaches the grounded answer ' + str(_j1))
     check(all(w not in (_f1.get('say', '') + _f2.get('say', '') + _f4.get('say', '')).lower() for w in ('urea', 'dose', 'kg/ha', 'spray 1')), 'grounded answers carry no chemical names or doses')
     _say('I sold 20 kg rice for 500 rupees'); _p = _cnt(); _say('boom'); 
     check(_cnt() == _p, 'a pending unconfirmed draft is not changed or saved by a later chat turn ' + str((_p, _cnt())))
