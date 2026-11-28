@@ -487,6 +487,11 @@ try:
     check(_f2.get('intent') == 'farm_guidance' and 'आईसीएआर' in _f2.get('say', '') and 'ccari' in (_f2.get('source_url') or ''), 'Hindi rice question: Hindi answer with the ICAR-CCARI source ' + str(_f2))
     check(_f3.get('grounded') is False and _f3.get('intent') == 'farm_guidance' and 'cannot answer' in _f3.get('say', ''), 'a farming question outside the checked set abstains ' + str(_f3))
     check(_f4.get('intent') == 'farm_guidance' and 'whiteflies' in _f4.get('say', ''), 'tomato leaf curl: its own answer ' + str(_f4))
+    check(len(_f1.get('say', '')) < 420 and '?' in _f1.get('say', '') and 'nitrogen' in (_f1.get('details') or '').lower(), 'tomato yellow: short spoken reply with one follow-up question, full differential in the optional details ' + str(len(_f1.get('say', ''))))
+    _g1s, _g1 = _say('tomato leaves are yellow what should I do'); _g2s, _g2 = _say('it is on the older lower leaves')
+    _g3s, _g3 = _say('मेरे टमाटर की पत्तियाँ पीली हैं क्या करें'); _g4s, _g4 = _say('ऊपर की नई पत्तियाँ')
+    check(_g2.get('grounded') is True and 'nitrogen' in _g2.get('say', '') and 'magnesium' in _g2.get('say', '') and len(_g2.get('sources', [])) == 4, 'follow-up answer (older leaves) names its two look-alikes with sources ' + str(_g2))
+    check(_g4.get('grounded') is True and 'सल्फर' in _g4.get('say', '') and 'लोहे' in _g4.get('say', ''), 'Hindi follow-up (young leaves) ' + str(_g4))
     check(len(_LREQ) == _n0, 'farming questions never reach the model')
     check(all(w not in (_f1.get('say', '') + _f2.get('say', '') + _f4.get('say', '')).lower() for w in ('urea', 'dose', 'kg/ha', 'spray 1')), 'grounded answers carry no chemical names or doses')
     _say('I sold 20 kg rice for 500 rupees'); _p = _cnt(); _say('boom'); 
