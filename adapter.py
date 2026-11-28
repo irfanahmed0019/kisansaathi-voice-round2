@@ -46,19 +46,20 @@ LLM_SYSTEM = ("You are KisanSaathi, a friendly voice helper for Indian farmers. 
 # Grounded farming guidance: fixed text from named official/institutional pages, read on 28 Nov 2026. No model is involved, so nothing here is generated.
 FARM_KB = [
  {'id': 'tomato_yellow', 'crop': r"tomato|टमाटर", 'issue': r"yellow|पील", 'no': r"curl|मुड़|मरोड़",
-  'src': 'TNAU Agritech Portal, tomato deficiencies and disorders', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_nitro.html',
-  'en': "From the TNAU tomato guide: if the older, lower leaves turn yellowish green first and the whole plant looks pale and thin, it can be nitrogen deficiency. Yellow young leaves can be sulphur deficiency, and yellow between the veins with green edges can be magnesium deficiency. I cannot be sure from words alone, so please show a fresh leaf to your Krishi Vigyan Kendra or Krishi Bhavan before treating. Source: TNAU Agritech Portal.",
-  'hi': "टीएनएयू की टमाटर गाइड के अनुसार: अगर नीचे की पुरानी पत्तियाँ पहले पीली-हरी हों और पूरा पौधा फीका और पतला दिखे, तो यह नाइट्रोजन की कमी हो सकती है। नई पत्तियाँ पीली हों तो सल्फर की कमी हो सकती है, और नसों के बीच पीला व किनारे हरे हों तो मैग्नीशियम की कमी हो सकती है। सिर्फ़ बताने से मैं पक्का नहीं कह सकता, इसलिए इलाज से पहले ताज़ी पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ। स्रोत: टीएनएयू एग्रीटेक पोर्टल।"},
+  'src': 'TNAU Agritech Portal, tomato deficiencies and disorders',
+  'sources': [{'name': 'TNAU: tomato nitrogen', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_nitro.html'}, {'name': 'TNAU: tomato sulphur', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_sul.html'}, {'name': 'TNAU: tomato magnesium', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_magnes.html'}, {'name': 'TNAU: tomato iron', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_iro.html'}],
+  'en': "TNAU's tomato pages describe several look-alike causes of yellow leaves. Nitrogen lack: older leaves turn yellowish green first and the plant looks pale and thin. Sulphur lack looks somewhat similar, but the younger leaves are affected and become stiff and curled downward. Magnesium lack: yellow between the veins with green leaf margins, starting on older leaves and moving up from the base. Iron lack: the veins stay green and the area between them turns yellow, on small young leaves. Because these overlap, I cannot tell which one it is from words alone. Please show a fresh leaf to your Krishi Vigyan Kendra or Krishi Bhavan before treating.",
+  'hi': "टीएनएयू के टमाटर पन्नों में पीली पत्तियों के कई मिलते-जुलते कारण बताए गए हैं। नाइट्रोजन की कमी: पुरानी पत्तियाँ पहले पीली-हरी होती हैं और पौधा फीका और पतला दिखता है। सल्फर की कमी कुछ-कुछ ऐसी ही दिखती है, पर उसमें नई पत्तियाँ प्रभावित होती हैं और अकड़कर नीचे की ओर मुड़ जाती हैं। मैग्नीशियम की कमी: नसों के बीच पीलापन और किनारे हरे, यह पुरानी पत्तियों से शुरू होकर नीचे से ऊपर बढ़ता है। लोहे की कमी: नसें हरी रहती हैं और उनके बीच का हिस्सा पीला होता है, छोटी नई पत्तियों पर। ये लक्षण आपस में मिलते हैं, इसलिए सिर्फ़ बताने से मैं पक्का नहीं कह सकता। इलाज से पहले ताज़ी पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ।"},
  {'id': 'tomato_curl', 'crop': r"tomato|टमाटर", 'issue': r"curl|मुड़|मरोड़",
-  'src': 'Access Agriculture factsheet, produced by MSSRF', 'url': 'https://www.accessagriculture.org/managing-tomato-leaf-curl-virus',
+  'src': 'Access Agriculture factsheet, produced by MSSRF', 'url': 'https://www.accessagriculture.org/managing-tomato-leaf-curl-virus', 'sources': [{'name': 'Access Agriculture / MSSRF: tomato leaf curl', 'url': 'https://www.accessagriculture.org/managing-tomato-leaf-curl-virus'}],
   'en': "Tomato leaf curl is a virus spread by whiteflies, and no product cures it, so prevention matters. A net house for the nursery and a border of cereal crops around the field help keep whiteflies out. I cannot confirm the disease from words alone, so please show a leaf to your Krishi Vigyan Kendra or Krishi Bhavan. Source: Access Agriculture factsheet by MSSRF.",
   'hi': "टमाटर का पत्ता मरोड़ (लीफ कर्ल) एक वायरस है जो सफ़ेद मक्खी से फैलता है, और कोई दवा इसे ठीक नहीं करती, इसलिए बचाव ज़रूरी है। नर्सरी के लिए नेट हाउस और खेत के चारों ओर अनाज की फ़सल की बॉर्डर सफ़ेद मक्खी को दूर रखने में मदद करती है। सिर्फ़ बताने से मैं बीमारी पक्की नहीं कर सकता, इसलिए पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ। स्रोत: एक्सेस एग्रीकल्चर फैक्टशीट, एमएसएसआरएफ।"},
  {'id': 'rice_yellow', 'crop': r"rice|paddy|धान|चावल", 'issue': r"yellow|पील",
-  'src': 'ICAR-CCARI Goa, rice crop guide', 'url': 'https://ccari.res.in/dss/rice.html',
+  'src': 'ICAR-CCARI Goa, rice crop guide', 'url': 'https://ccari.res.in/dss/rice.html', 'sources': [{'name': 'ICAR-CCARI Goa: rice nutrient deficiency', 'url': 'https://ccari.res.in/dss/rice.html'}],
   'en': "From the ICAR-CCARI rice guide: if the older leaves turn yellow first, in a V shape, and the whole plant looks yellowish green, it can be nitrogen deficiency. It often shows at tillering and panicle initiation. Sulphur deficiency looks similar but shows first on the younger leaves. A leaf colour chart reading helps decide when to top-dress nitrogen. I cannot be sure from words alone, so please ask your Krishi Vigyan Kendra or Krishi Bhavan before treating. Source: ICAR-CCARI.",
   'hi': "आईसीएआर-सीसीएआरआई की धान गाइड के अनुसार: अगर पुरानी पत्तियाँ पहले V आकार में पीली हों और पूरा पौधा पीला-हरा दिखे, तो यह नाइट्रोजन की कमी हो सकती है, जो अक्सर कल्ले फूटने और बाली बनने की अवस्था में दिखती है। सल्फर की कमी मिलती-जुलती दिखती है, पर वह पहले नई पत्तियों पर आती है। नाइट्रोजन कब डालनी है, यह तय करने में लीफ कलर चार्ट मदद करता है। सिर्फ़ बताने से मैं पक्का नहीं कह सकता, इसलिए इलाज से पहले कृषि विज्ञान केंद्र या कृषि भवन से पूछें। स्रोत: आईसीएआर-सीसीएआरआई।"},
  {'id': 'coconut_yellow', 'crop': r"coconut|नारियल", 'issue': r"yellow|पील",
-  'src': 'Kerala Agricultural University, KAU Agri Infotech Portal, coconut root wilt', 'url': 'http://celkau.in/crops/plantation/coconut/rootwilt.php',
+  'src': 'Kerala Agricultural University, KAU Agri Infotech Portal, coconut root wilt', 'url': 'http://celkau.in/crops/plantation/coconut/rootwilt.php', 'sources': [{'name': 'KAU: coconut root wilt', 'url': 'http://celkau.in/crops/plantation/coconut/rootwilt.php'}],
   'en': "From the Kerala Agricultural University coconut guide: yellowing of the older fronds, together with limp leaflets that curve inward and shedding of buttons and young nuts, are signs of root wilt disease. Yellowing alone does not prove it. For suspected palms the guide advises controlling pests and diseases and good manuring and farm practice. Please have your Krishi Bhavan or Krishi Vigyan Kendra look at the palm. Source: KAU Agri Infotech Portal.",
   'hi': "केरल कृषि विश्वविद्यालय की नारियल गाइड के अनुसार: पुरानी पत्तियों का पीला पड़ना, ढीली पत्तियाँ जो अंदर की ओर मुड़ें, और बटन व कच्चे नारियल का झड़ना, रूट विल्ट रोग के लक्षण हैं। सिर्फ़ पीलापन इसका प्रमाण नहीं है। शक वाले पेड़ के लिए गाइड कीट-रोग नियंत्रण और सही खाद व खेती की सलाह देती है। कृपया पेड़ को कृषि भवन या कृषि विज्ञान केंद्र को दिखाएँ। स्रोत: केएयू एग्री इन्फोटेक पोर्टल।"},
 ]
@@ -72,8 +73,8 @@ def farm_answer(text):
     if not t or len(t) > 300: return None
     low = t.lower(); hi = bool(re.search(r"[\u0900-\u097F]", t)); lg = 'hi' if hi else 'en'
     for e in FARM_KB:
-        if re.search(e['crop'], low) and re.search(e['issue'], low) and not (e.get('no') and re.search(e['no'], low)): return {'id': e['id'], 'say': e[lg], 'source': e['src'], 'url': e['url']}
-    if _FARMW.search(low) and _QW.search(low): return {'id': 'abstain', 'say': FARM_ABSTAIN[lg], 'source': None, 'url': None}
+        if re.search(e['crop'], low) and re.search(e['issue'], low) and not (e.get('no') and re.search(e['no'], low)): return {'id': e['id'], 'say': e[lg], 'source': e['src'], 'url': e['sources'][0]['url'], 'sources': e['sources']}
+    if _FARMW.search(low) and _QW.search(low): return {'id': 'abstain', 'say': FARM_ABSTAIN[lg], 'source': None, 'url': None, 'sources': []}
     return None
 _LLM_BAD = re.compile(r"\b(saved|recorded|stored|deleted|removed|updated|added to your ledger)\b", re.I)
 def llm_chat(key, text):
@@ -136,7 +137,7 @@ def _route0(path, b):
             r = L.make_reminder(DB, f, call, msg, when); return {'intent': i, 'say': r.get('say') or r.get('ask'), 'awaiting': True}
         if not waiting:
             _fa = farm_answer(u)
-            if _fa: return {'intent': 'farm_guidance', 'say': _fa['say'], 'source': _fa['source'], 'source_url': _fa['url'], 'grounded': _fa['id'] != 'abstain'}
+            if _fa: return {'intent': 'farm_guidance', 'say': _fa['say'], 'source': _fa['source'], 'source_url': _fa['url'], 'sources': _fa['sources'], 'grounded': _fa['id'] != 'abstain'}
         if not waiting and b.get('_llm'):
             try: DB.commit()  # end the open transaction first: the model call can take seconds and the shared database closes sessions left idle in a transaction
             except Exception: pass
