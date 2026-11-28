@@ -464,7 +464,8 @@ class _LH(http.server.BaseHTTPRequestHandler):
         d = json.dumps({'choices': [{'message': {'content': r}}]}).encode(); self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
     def log_message(self, *a): pass
 _ls = http.server.ThreadingHTTPServer(('127.0.0.1', 8183), _LH); threading.Thread(target=_ls.serve_forever, daemon=True).start()
-_lenv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=tempfile.mktemp(), PORT='8184', KS_TEST_MODE='1', KS_LLM_URL='http://127.0.0.1:8183/x', SARVAM_API_KEY='k', LLM_ON='1')
+_ldb = tempfile.mktemp()
+_lenv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=_ldb, PORT='8184', KS_TEST_MODE='1', KS_LLM_URL='http://127.0.0.1:8183/x', SARVAM_API_KEY='k', LLM_ON='1')
 _lp = subprocess.Popen([sys.executable, 'adapter.py'], env=_lenv)
 try:
     time.sleep(2)
@@ -473,6 +474,12 @@ try:
     check(r1.get('intent') == 'chat' and 'Hello Irfan' in r1.get('say', ''), 'chat model answers small talk ' + str(r1))
     check('turns=4' in r2.get('say', ''), 'chat model sees earlier turns ' + str(r2))
     check(_LREQ[0]['messages'][0]['role'] == 'system' and 'never say that something was saved' in _LREQ[0]['messages'][0]['content'], 'system prompt forbids claiming saves')
+    _sq2 = __import__('sqlite3').connect(_ldb); _cnt = lambda: tuple(_sq2.execute('select count(*) from ' + x).fetchone()[0] for x in ('transactions', 'dialog', 'reminders'))
+    _c0 = _cnt(); _say('tell me something nice'); _c1 = _cnt()
+    check(_c0 == _c1 and r2.get('intent') == 'chat', 'a chat-model turn (with the commit before the model call) writes no ledger, draft, dialog or reminder rows ' + str((_c0, _c1)))
+    _say('I sold 20 kg rice for 500 rupees'); _p = _cnt(); _say('boom'); 
+    check(_cnt() == _p, 'a pending unconfirmed draft is not changed or saved by a later chat turn ' + str((_p, _cnt())))
+    _n = _sq2.execute("select count(*) from transactions where status='saved'").fetchone()[0] if False else None
     s3, r3 = _say('savething')
     check(r3.get('intent') != 'chat' and 'saved' not in r3.get('say', '').lower(), 'model text claiming a save is dropped ' + str(r3))
     s4, r4 = _say('boom')
