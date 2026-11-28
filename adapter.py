@@ -104,6 +104,8 @@ def _route0(path, b):
             if not when: return {'intent': i, 'say': 'Which date should I remind you? Say it with the date, for example: remind me to ' + msg + ' on 30 November.'}
             r = L.make_reminder(DB, f, call, msg, when); return {'intent': i, 'say': r.get('say') or r.get('ask'), 'awaiting': True}
         if not waiting and b.get('_llm'):
+            try: DB.commit()  # end the open transaction first: the model call can take seconds and the shared database closes sessions left idle in a transaction
+            except Exception: pass
             _lr = llm_chat((b.get('phone'), call), u)
             if _lr: return {'intent': 'chat', 'say': _lr}
         if not waiting:
