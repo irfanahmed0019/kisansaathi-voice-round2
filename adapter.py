@@ -91,7 +91,8 @@ def farm_followup(key, text):
     e = FARM_PEND.get(key)
     if not e: return None
     FARM_PEND.pop(key, None)
-    t = (text or '')[:200]; lg = 'hi' if re.search(r"[\u0900-\u097F]", t) else 'en'
+    if time.time() - e.get('_t', 0) > 180: return None
+    t = (text or '')[:200]; lg = e.get('_lg', 'en')  # the follow-up answers in the language of the original question
     o, y = bool(_OLD.search(t)), bool(_YOUNG.search(t))
     if o == y: return None
     return {'say': e['fu']['old' if o else 'young'][lg], 'sources': e['sources'], 'source': e['src']}
@@ -150,6 +151,7 @@ def _route0(path, b):
     if path == '/reminder': return L.make_reminder(DB, f, call, b.get('message', ''), b.get('when', ''))
     if path == '/say':  # MOCK intent (rules), then the same tested core
         waiting = bool(L._pending(DB, f, call)); p = RI.parse(b.get('utterance', ''), waiting); i = p['intent']; u = b.get('utterance', '')
+        if i != 'other': FARM_PEND.pop((b.get('phone'), call), None)  # a ledger turn ends any open farming follow-up
         if i == 'confirm_reply': r = L.respond_to_confirmation(DB, f, call, u); return {'intent': i, 'say': r.get('say', 'Nothing is waiting to confirm.')}
         if i in ('ledger_sale', 'ledger_expense'):
             r = L.make_draft(DB, f, call, p['extraction'], u, today()); s = r.get('say') or r.get('ask')
@@ -167,7 +169,7 @@ def _route0(path, b):
             _fk = (b.get('phone'), call); _ff = farm_followup(_fk, u)
             if _ff: return {'intent': 'farm_guidance', 'say': _ff['say'], 'source': _ff['source'], 'sources': _ff['sources'], 'grounded': True}
             _fa = farm_answer(u)
-            if _fa and _fa.get('ask'): FARM_PEND[_fk] = next(x for x in FARM_KB if x['sources'] == _fa['sources']); len(FARM_PEND) > 500 and FARM_PEND.clear()
+            if _fa and _fa.get('ask'): FARM_PEND[_fk] = dict(next(x for x in FARM_KB if x['sources'] == _fa['sources']), _t=time.time(), _lg='hi' if re.search(r'[\u0900-\u097F]', u) else 'en'); len(FARM_PEND) > 500 and FARM_PEND.clear()
             if _fa: return {'intent': 'farm_guidance', 'say': _fa['say'], 'source': _fa['source'], 'source_url': _fa['url'], 'sources': _fa['sources'], 'grounded': _fa['id'] != 'abstain', 'details': _fa.get('details')}
         if not waiting and b.get('_llm'):
             try: DB.commit()  # end the open transaction first: the model call can take seconds and the shared database closes sessions left idle in a transaction
