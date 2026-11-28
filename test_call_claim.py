@@ -493,6 +493,11 @@ try:
     check(_g2.get('grounded') is True and 'nitrogen' in _g2.get('say', '') and 'magnesium' in _g2.get('say', '') and len(_g2.get('sources', [])) == 4, 'follow-up answer (older leaves) names its two look-alikes with sources ' + str(_g2))
     check(_g4.get('grounded') is True and 'सल्फर' in _g4.get('say', '') and 'लोहे' in _g4.get('say', ''), 'Hindi follow-up (young leaves) ' + str(_g4))
     check(len(_LREQ) == _n0, 'farming questions never reach the model')
+    _h1s, _h1 = _say('मेरे टमाटर की पत्तियाँ पीली हैं क्या करें'); _h2s, _h2 = _say('old leaves')
+    check(_h2.get('grounded') is True and 'नाइट्रोजन' in _h2.get('say', ''), 'follow-up keeps the language of the original question ' + str(_h2))
+    _i1s, _i1 = _say('tomato leaves are yellow what should I do'); _i2s, _i2 = _say('I sold 10 kg onion for 100 rupees'); _i3s, _i3 = _say('no')
+    _i4s, _i4 = _say('the older lower leaves')
+    check(_i2.get('intent') == 'ledger_sale' and _i4.get('grounded') is not True, 'a ledger turn ends the open farming follow-up and a stale reply is not captured ' + str((_i2.get('intent'), _i4)))
     check(all(w not in (_f1.get('say', '') + _f2.get('say', '') + _f4.get('say', '')).lower() for w in ('urea', 'dose', 'kg/ha', 'spray 1')), 'grounded answers carry no chemical names or doses')
     _say('I sold 20 kg rice for 500 rupees'); _p = _cnt(); _say('boom'); 
     check(_cnt() == _p, 'a pending unconfirmed draft is not changed or saved by a later chat turn ' + str((_p, _cnt())))
