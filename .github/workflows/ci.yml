@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Install Indic fonts so the screenshot shows Hindi and Malayalam
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-core fonts-noto-ui-core && fc-list :lang=hi | head -2 && fc-list :lang=ml | head -2
       - name: docker compose up (no keys, no env file)
         run: docker compose up -d --build
       - name: Strict health and main-screen assertions (fails the job if any check fails)
