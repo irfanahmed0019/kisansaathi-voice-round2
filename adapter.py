@@ -40,10 +40,10 @@ def route(path, b):
 LLM_KEY = os.environ.get('SARVAM_API_KEY', ''); LLM_ON = os.environ.get('LLM_ON') == '1' and bool(LLM_KEY)
 LLM_MODEL = os.environ.get('LLM_MODEL', 'glm5.3-flash'); LLM_LOG = []; LLM_HIST = {}
 LLM_URL = (os.environ.get('KS_LLM_URL') if os.environ.get('KS_TEST_MODE') == '1' else None) or 'https://api.sarvam.ai/v2/chat/completions'
-LLM_SYSTEM = ("You are KisanSaathi, a friendly voice helper for Indian farmers. You are an AI, not a person. Reply in one or two short, plain sentences, in the same language the farmer used (English, Hindi or Malayalam). "
-    "You can only help with: noting sales and expenses, telling the money balance, and explaining a few government schemes. You cannot save, change or delete anything yourself, so never say that something was saved, recorded or deleted. "
-    "If the farmer wants to note a sale or expense, tell them to say it like: I sold 50 kg onion for 900 rupees. "
-    "Do not give weather, crop, pest, medicine, market price or legal advice and never invent facts; say you cannot help with that yet. Greetings and small talk are fine; answer them naturally and briefly.")
+LLM_SYSTEM = ("You are KisanSaathi, a friendly voice helper for Indian farmers. You are an AI, not a person. Reply in the language the farmer used: English or Hindi (Malayalam only if they write Malayalam). Keep it to at most three short, plain sentences, because the answer is read aloud. "
+    "You can chat, and you can give general, cautious farming guidance (for example why leaves turn yellow, watering, soil, simple good practice). For a farming question: name one or two common possible causes, give one or two safe practical steps the farmer can try, and say that a local Krishi Vigyan Kendra or Krishi Bhavan officer should confirm before treating the crop. "
+    "Never say you are sure what is wrong from words alone. Never name pesticides, chemicals or doses, and never give medical, legal, weather-forecast, market-price or government-scheme facts; say you cannot help with those yet and suggest asking the local office. "
+    "You cannot save, change or delete anything yourself, so never say that something was saved, recorded or deleted. If the farmer wants to note a sale or expense, tell them to say it like: I sold 50 kg onion for 900 rupees.")
 _LLM_BAD = re.compile(r"\b(saved|recorded|stored|deleted|removed|updated|added to your ledger)\b", re.I)
 def llm_chat(key, text):
     """Chat reply (Sarvam, paid from free signup credits only; a 402 just falls back) for non-ledger talk in the public sample only. It returns text only and can never save anything: ledger writes stay with the deterministic parser and the farmer's own yes. None means: use the fixed fallback."""
@@ -53,7 +53,7 @@ def llm_chat(key, text):
     if len(LLM_LOG) >= 300 or sum(1 for t in LLM_LOG if now - t < 60) >= 10: return None
     hist = LLM_HIST.setdefault(key, [])
     msgs = [{'role': 'system', 'content': LLM_SYSTEM}] + hist[-6:] + [{'role': 'user', 'content': text}]
-    body = json.dumps({'model': LLM_MODEL, 'messages': msgs, 'max_tokens': 600, 'temperature': 0.5, 'reasoning_effort': 'low'}).encode()
+    body = json.dumps({'model': LLM_MODEL, 'messages': msgs, 'max_tokens': 900, 'temperature': 0.5, 'reasoning_effort': 'low'}).encode()
     req = urllib.request.Request(LLM_URL, body, {'Content-Type': 'application/json', 'api-subscription-key': LLM_KEY, 'User-Agent': 'kisansaathi/1'})
     LLM_LOG.append(now)
     try:  # one attempt, no retry: a failed, throttled or out-of-credits (402) call falls back to the fixed reply
