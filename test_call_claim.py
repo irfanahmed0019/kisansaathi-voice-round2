@@ -480,6 +480,8 @@ try:
     _say('I sold 20 kg rice for 500 rupees'); _p = _cnt(); _say('boom'); 
     check(_cnt() == _p, 'a pending unconfirmed draft is not changed or saved by a later chat turn ' + str((_p, _cnt())))
     _n = _sq2.execute("select count(*) from transactions where status='saved'").fetchone()[0] if False else None
+    _sp = _LREQ[0]['messages'][0]['content']
+    check('Never name pesticides' in _sp and 'Krishi Vigyan Kendra' in _sp and 'at most three short' in _sp, 'farming guidance prompt: cautious, no chemicals or doses, points to the local office, short for speech')
     s3, r3 = _say('savething')
     check(r3.get('intent') != 'chat' and 'saved' not in r3.get('say', '').lower(), 'model text claiming a save is dropped ' + str(r3))
     s4, r4 = _say('boom')
