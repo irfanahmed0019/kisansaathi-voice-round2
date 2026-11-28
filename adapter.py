@@ -40,10 +40,41 @@ def route(path, b):
 LLM_KEY = os.environ.get('SARVAM_API_KEY', ''); LLM_ON = os.environ.get('LLM_ON') == '1' and bool(LLM_KEY)
 LLM_MODEL = os.environ.get('LLM_MODEL', 'glm5.3-flash'); LLM_LOG = []; LLM_HIST = {}
 LLM_URL = (os.environ.get('KS_LLM_URL') if os.environ.get('KS_TEST_MODE') == '1' else None) or 'https://api.sarvam.ai/v2/chat/completions'
-LLM_SYSTEM = ("You are KisanSaathi, a friendly voice helper for Indian farmers. You are an AI, not a person. Reply in the language the farmer used: English or Hindi (Malayalam only if they write Malayalam). Keep it to at most three short, plain sentences, because the answer is read aloud. "
-    "You can chat, and you can give general, cautious farming guidance (for example why leaves turn yellow, watering, soil, simple good practice). For a farming question: name one or two common possible causes, give one or two safe practical steps the farmer can try, and say that a local Krishi Vigyan Kendra or Krishi Bhavan officer should confirm before treating the crop. "
-    "Never say you are sure what is wrong from words alone. Never name pesticides, chemicals or doses, and never give medical, legal, weather-forecast, market-price or government-scheme facts; say you cannot help with those yet and suggest asking the local office. "
+LLM_SYSTEM = ("You are KisanSaathi, a friendly voice helper for Indian farmers. You are an AI, not a person. Reply in the language the farmer used: English or Hindi (Malayalam only if they write Malayalam). Keep it to at most two short, plain sentences, because the answer is read aloud. "
+    "You can chat politely. You must NOT give farming, crop, pest, plant-health, soil, fertiliser, medical, legal, weather, market-price or government-scheme advice or facts: say you cannot help with that and suggest the local Krishi Vigyan Kendra or Krishi Bhavan. "
     "You cannot save, change or delete anything yourself, so never say that something was saved, recorded or deleted. If the farmer wants to note a sale or expense, tell them to say it like: I sold 50 kg onion for 900 rupees.")
+# Grounded farming guidance: fixed text from named official/institutional pages, read on 28 Nov 2026. No model is involved, so nothing here is generated.
+FARM_KB = [
+ {'id': 'tomato_yellow', 'crop': r"tomato|टमाटर", 'issue': r"yellow|पील", 'no': r"curl|मुड़|मरोड़",
+  'src': 'TNAU Agritech Portal, tomato deficiencies and disorders', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_nitro.html',
+  'en': "From the TNAU tomato guide: if the older, lower leaves turn yellowish green first and the whole plant looks pale and thin, it can be nitrogen deficiency. Yellow young leaves can be sulphur deficiency, and yellow between the veins with green edges can be magnesium deficiency. I cannot be sure from words alone, so please show a fresh leaf to your Krishi Vigyan Kendra or Krishi Bhavan before treating. Source: TNAU Agritech Portal.",
+  'hi': "टीएनएयू की टमाटर गाइड के अनुसार: अगर नीचे की पुरानी पत्तियाँ पहले पीली-हरी हों और पूरा पौधा फीका और पतला दिखे, तो यह नाइट्रोजन की कमी हो सकती है। नई पत्तियाँ पीली हों तो सल्फर की कमी हो सकती है, और नसों के बीच पीला व किनारे हरे हों तो मैग्नीशियम की कमी हो सकती है। सिर्फ़ बताने से मैं पक्का नहीं कह सकता, इसलिए इलाज से पहले ताज़ी पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ। स्रोत: टीएनएयू एग्रीटेक पोर्टल।"},
+ {'id': 'tomato_curl', 'crop': r"tomato|टमाटर", 'issue': r"curl|मुड़|मरोड़",
+  'src': 'Access Agriculture factsheet, produced by MSSRF', 'url': 'https://www.accessagriculture.org/managing-tomato-leaf-curl-virus',
+  'en': "Tomato leaf curl is a virus spread by whiteflies, and no product cures it, so prevention matters. A net house for the nursery and a border of cereal crops around the field help keep whiteflies out. I cannot confirm the disease from words alone, so please show a leaf to your Krishi Vigyan Kendra or Krishi Bhavan. Source: Access Agriculture factsheet by MSSRF.",
+  'hi': "टमाटर का पत्ता मरोड़ (लीफ कर्ल) एक वायरस है जो सफ़ेद मक्खी से फैलता है, और कोई दवा इसे ठीक नहीं करती, इसलिए बचाव ज़रूरी है। नर्सरी के लिए नेट हाउस और खेत के चारों ओर अनाज की फ़सल की बॉर्डर सफ़ेद मक्खी को दूर रखने में मदद करती है। सिर्फ़ बताने से मैं बीमारी पक्की नहीं कर सकता, इसलिए पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ। स्रोत: एक्सेस एग्रीकल्चर फैक्टशीट, एमएसएसआरएफ।"},
+ {'id': 'rice_yellow', 'crop': r"rice|paddy|धान|चावल", 'issue': r"yellow|पील",
+  'src': 'ICAR-CCARI Goa, rice crop guide', 'url': 'https://ccari.res.in/dss/rice.html',
+  'en': "From the ICAR-CCARI rice guide: if the older leaves turn yellow first, in a V shape, and the whole plant looks yellowish green, it can be nitrogen deficiency. It often shows at tillering and panicle initiation. Sulphur deficiency looks similar but shows first on the younger leaves. A leaf colour chart reading helps decide when to top-dress nitrogen. I cannot be sure from words alone, so please ask your Krishi Vigyan Kendra or Krishi Bhavan before treating. Source: ICAR-CCARI.",
+  'hi': "आईसीएआर-सीसीएआरआई की धान गाइड के अनुसार: अगर पुरानी पत्तियाँ पहले V आकार में पीली हों और पूरा पौधा पीला-हरा दिखे, तो यह नाइट्रोजन की कमी हो सकती है, जो अक्सर कल्ले फूटने और बाली बनने की अवस्था में दिखती है। सल्फर की कमी मिलती-जुलती दिखती है, पर वह पहले नई पत्तियों पर आती है। नाइट्रोजन कब डालनी है, यह तय करने में लीफ कलर चार्ट मदद करता है। सिर्फ़ बताने से मैं पक्का नहीं कह सकता, इसलिए इलाज से पहले कृषि विज्ञान केंद्र या कृषि भवन से पूछें। स्रोत: आईसीएआर-सीसीएआरआई।"},
+ {'id': 'coconut_yellow', 'crop': r"coconut|नारियल", 'issue': r"yellow|पील",
+  'src': 'Kerala Agricultural University, KAU Agri Infotech Portal, coconut root wilt', 'url': 'http://celkau.in/crops/plantation/coconut/rootwilt.php',
+  'en': "From the Kerala Agricultural University coconut guide: yellowing of the older fronds, together with limp leaflets that curve inward and shedding of buttons and young nuts, are signs of root wilt disease. Yellowing alone does not prove it. For suspected palms the guide advises controlling pests and diseases and good manuring and farm practice. Please have your Krishi Bhavan or Krishi Vigyan Kendra look at the palm. Source: KAU Agri Infotech Portal.",
+  'hi': "केरल कृषि विश्वविद्यालय की नारियल गाइड के अनुसार: पुरानी पत्तियों का पीला पड़ना, ढीली पत्तियाँ जो अंदर की ओर मुड़ें, और बटन व कच्चे नारियल का झड़ना, रूट विल्ट रोग के लक्षण हैं। सिर्फ़ पीलापन इसका प्रमाण नहीं है। शक वाले पेड़ के लिए गाइड कीट-रोग नियंत्रण और सही खाद व खेती की सलाह देती है। कृपया पेड़ को कृषि भवन या कृषि विज्ञान केंद्र को दिखाएँ। स्रोत: केएयू एग्री इन्फोटेक पोर्टल।"},
+]
+FARM_ABSTAIN = {'en': "I only have checked official guidance for yellow leaves on tomato, rice and coconut, and for tomato leaf curl. I cannot answer this one, so please ask your Krishi Vigyan Kendra or Krishi Bhavan.",
+                'hi': "मेरे पास सिर्फ़ टमाटर, धान और नारियल की पीली पत्तियों और टमाटर के पत्ता मरोड़ की जाँची हुई सरकारी जानकारी है। इस सवाल का जवाब मैं नहीं दे सकता, कृपया कृषि विज्ञान केंद्र या कृषि भवन से पूछें।"}
+_FARMW = re.compile(r"\b(leaf|leaves|plants?|crops?|trees?|palms?|pests?|insects?|diseases?|fertili[sz]ers?|spray|soil|wilt|spots?|fruits?|seeds?)\b|पत्त|पौध|पेड़|फसल|कीड़|कीट|रोग|खाद|छिड़क|मिट्टी|मुरझा|दाग|फल|बीज", re.I)
+_QW = re.compile(r"\?|\b(what|why|how|should|can|which|is it|help)\b|क्या|क्यों|कैसे|कौन|कब|कर|सकत|रहे", re.I)
+def farm_answer(text):
+    """Grounded farming reply for a few checked crop+issue pairs; an explicit abstain for any other farming question; None if it is not a farming question."""
+    t = (text or '').strip()
+    if not t or len(t) > 300: return None
+    low = t.lower(); hi = bool(re.search(r"[\u0900-\u097F]", t)); lg = 'hi' if hi else 'en'
+    for e in FARM_KB:
+        if re.search(e['crop'], low) and re.search(e['issue'], low) and not (e.get('no') and re.search(e['no'], low)): return {'id': e['id'], 'say': e[lg], 'source': e['src'], 'url': e['url']}
+    if _FARMW.search(low) and _QW.search(low): return {'id': 'abstain', 'say': FARM_ABSTAIN[lg], 'source': None, 'url': None}
+    return None
 _LLM_BAD = re.compile(r"\b(saved|recorded|stored|deleted|removed|updated|added to your ledger)\b", re.I)
 def llm_chat(key, text):
     """Chat reply (Sarvam, paid from free signup credits only; a 402 just falls back) for non-ledger talk in the public sample only. It returns text only and can never save anything: ledger writes stay with the deterministic parser and the farmer's own yes. None means: use the fixed fallback."""
@@ -103,6 +134,9 @@ def _route0(path, b):
             if not msg: return {'intent': i, 'say': 'What should I remind you about?'}
             if not when: return {'intent': i, 'say': 'Which date should I remind you? Say it with the date, for example: remind me to ' + msg + ' on 30 November.'}
             r = L.make_reminder(DB, f, call, msg, when); return {'intent': i, 'say': r.get('say') or r.get('ask'), 'awaiting': True}
+        if not waiting:
+            _fa = farm_answer(u)
+            if _fa: return {'intent': 'farm_guidance', 'say': _fa['say'], 'source': _fa['source'], 'source_url': _fa['url'], 'grounded': _fa['id'] != 'abstain'}
         if not waiting and b.get('_llm'):
             try: DB.commit()  # end the open transaction first: the model call can take seconds and the shared database closes sessions left idle in a transaction
             except Exception: pass
