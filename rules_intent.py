@@ -138,14 +138,16 @@ def parse(utt, waiting):
     if m:
         a, item = m.groups(); return {'intent': 'ledger_expense', 'extraction': {'type': 'expense', 'item': item.strip(), 'amount_inr': float(a.replace(',', ''))}}
     if re.search(r'balance|total sales|earn|how much.*(spend|spent)|ethra\s+(kitt?h?i|labham|undu|chelav|chilav)|ബാലൻസ്|എത്ര\s*(കിട്ടി|ചെലവ്|ലാഭം)', t): return {'intent': 'query_balance', 'period': 'all' if re.search(r'total|all\b|aake|ആകെ', t) else 'month'}
-    if re.search(r'pm.?kisan|പിഎം\s*കിസാൻ|പി\.?\s*എം\.?\s*കിസാൻ', t): return {'intent': 'scheme_query', 'scheme': 'pm-kisan'}
-    if re.search(r'pmfby|crop insurance|വിള\s*ഇൻഷുറൻസ്', t): return {'intent': 'scheme_query', 'scheme': 'pmfby'}
+    if re.search(r'pm.?kisan|പിഎം\s*കിസാൻ|പി\.?\s*എം\.?\s*കിസാൻ|पी\.?\s*एम\.?\s*किसान|प्रधानमंत्री\s*किसान', t): return {'intent': 'scheme_query', 'scheme': 'pm-kisan'}
+    if re.search(r'pmfby|crop insurance|വിള\s*ഇൻഷുറൻസ്|फसल\s*बीमा|फ़सल\s*बीमा|पी\.?\s*एम\.?\s*एफ\.?\s*बी\.?\s*वाई', t): return {'intent': 'scheme_query', 'scheme': 'pmfby'}
     if re.search(r'kshemanidhi', t): return {'intent': 'scheme_query', 'scheme': 'kerala-karshaka-kshemanidhi'}
-    if re.search(r'kisan credit|\bkcc\b|കിസാൻ\s*ക്രെഡിറ്റ്', t): return {'intent': 'scheme_query', 'scheme': 'kcc'}
+    if re.search(r'kisan credit|\bkcc\b|കിസാൻ\s*ക്രെഡിറ്റ്|किसान\s*क्रेडिट|केसीसी', t): return {'intent': 'scheme_query', 'scheme': 'kcc'}
     if re.search(r'\bloans?\b|\bborrow(?:ing)?\b|कर्ज़?|ऋण|ലോൺ|വായ്പ', t): return {'intent': 'scheme_query', 'scheme': 'kcc'}
     if re.search(r'soil health', t): return {'intent': 'scheme_query', 'scheme': 'soil-health-card'}
     if re.search(r'horticulture mission|\bmidh\b', t): return {'intent': 'scheme_query', 'scheme': 'midh-kerala'}
     if re.search(r'\bschemes?\b|kusum|\byojana\b|പദ്ധതി|paddhathi', t): return {'intent': 'scheme_query', 'scheme': ''}
+    # Hindi 'योजना' also means a personal plan: list schemes only when it is an inquiry, never for 'I made a plan' style sentences
+    if 'योजना' in t and not re.search(r'योजना\s*(?:बना|बन\s|बनाई|बनाया|बनाऊँ|बनाऊं|बनाना|बनाने|बनाते|बनी)', t) and (re.search(r'कौन|कोई|क्या|कितन|बता|जानकारी|लाभ|आवेदन|सरकारी|सूची|के बारे|मिलत|मिलेग', t) or len(t.split()) <= 2): return {'intent': 'scheme_query', 'scheme': ''}
     return {'intent': 'other'}
 
 
