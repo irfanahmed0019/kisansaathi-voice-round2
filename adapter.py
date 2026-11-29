@@ -45,7 +45,7 @@ LLM_SYSTEM = ("You are KisanSaathi, a friendly voice helper for Indian farmers. 
     "You cannot save, change or delete anything yourself, so never say that something was saved, recorded or deleted. If the farmer wants to note a sale or expense, tell them to say it like: I sold 50 kg onion for 900 rupees.")
 # Grounded farming guidance: fixed text from named official/institutional pages, read on 28 Nov 2026. No model is involved, so nothing here is generated.
 FARM_KB = [
- {'id': 'tomato_yellow', 'crop': r"tomato|टमा(?:टर|टो|चर)|टमेटो", 'issue': r"yellow|पील", 'no': r"curl|मुड़|मरोड़",
+ {'id': 'tomato_yellow', 'crop': r"tomato|[टत]मा(?:टर|टो|चर)|टमेटो", 'issue': r"yellow|पील", 'no': r"curl|मुड़|मरोड़",  # तमाचर (dental त) added 29 Nov: observed live Whisper mis-hearing of टमाटर
   'src': 'TNAU Agritech Portal, tomato deficiencies and disorders',
   'sources': [{'name': 'TNAU: tomato nitrogen', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_nitro.html'}, {'name': 'TNAU: tomato sulphur', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_sul.html'}, {'name': 'TNAU: tomato magnesium', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_magnes.html'}, {'name': 'TNAU: tomato iron', 'url': 'https://www.agritech.tnau.ac.in/horticulture/plant_nutri/tomato_iro.html'}],
   'en': "TNAU's tomato pages list look-alike causes of yellow leaves: nitrogen, sulphur, magnesium or iron lack. To narrow it down: is the yellowing on the older lower leaves, or on the young top leaves? Please also show a leaf to your Krishi Vigyan Kendra or Krishi Bhavan before treating.",
@@ -57,7 +57,7 @@ FARM_KB = [
                  'hi': "नीचे की पुरानी पत्तियों का पीलापन टीएनएयू के बताए नाइट्रोजन की कमी (पीली-हरी पत्तियाँ, फीका पौधा) या मैग्नीशियम की कमी (नसों के बीच पीलापन, किनारे हरे, नीचे से ऊपर बढ़ता) से मिलता है। सिर्फ़ बताने से मैं पक्का नहीं कह सकता, इसलिए पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ।"},
         'young': {'en': "Yellow on the young top leaves fits TNAU's description of sulphur lack (leaves stiff and curled downward) or iron lack (veins stay green, yellow between them, small leaves). The pages also say sulphur lack can look like nitrogen lack. I cannot tell which from words alone, so please show a leaf to your Krishi Vigyan Kendra or Krishi Bhavan.",
                   'hi': "ऊपर की नई पत्तियों का पीलापन टीएनएयू के बताए सल्फर की कमी (पत्तियाँ अकड़कर नीचे मुड़ना) या लोहे की कमी (नसें हरी, बीच में पीला, छोटी पत्तियाँ) से मिलता है। पन्नों में यह भी है कि सल्फर की कमी नाइट्रोजन जैसी दिख सकती है। सिर्फ़ बताने से मैं पक्का नहीं कह सकता, इसलिए पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ।"}}},
- {'id': 'tomato_curl', 'crop': r"tomato|टमा(?:टर|टो|चर)|टमेटो", 'issue': r"curl|मुड़|मरोड़",
+ {'id': 'tomato_curl', 'crop': r"tomato|[टत]मा(?:टर|टो|चर)|टमेटो", 'issue': r"curl|मुड़|मरोड़",
   'src': 'Access Agriculture factsheet, produced by MSSRF', 'url': 'https://www.accessagriculture.org/managing-tomato-leaf-curl-virus', 'sources': [{'name': 'Access Agriculture / MSSRF: tomato leaf curl', 'url': 'https://www.accessagriculture.org/managing-tomato-leaf-curl-virus'}],
   'en': "Tomato leaf curl is a virus spread by whiteflies, and no product cures it, so prevention matters. A net house for the nursery and a border of cereal crops around the field help keep whiteflies out. I cannot confirm the disease from words alone, so please show a leaf to your Krishi Vigyan Kendra or Krishi Bhavan. Source: Access Agriculture factsheet by MSSRF.",
   'hi': "टमाटर का पत्ता मरोड़ (लीफ कर्ल) एक वायरस है जो सफ़ेद मक्खी से फैलता है, और कोई दवा इसे ठीक नहीं करती, इसलिए बचाव ज़रूरी है। नर्सरी के लिए नेट हाउस और खेत के चारों ओर अनाज की फ़सल की बॉर्डर सफ़ेद मक्खी को दूर रखने में मदद करती है। सिर्फ़ बताने से मैं बीमारी पक्की नहीं कर सकता, इसलिए पत्ती कृषि विज्ञान केंद्र या कृषि भवन को दिखाएँ। स्रोत: एक्सेस एग्रीकल्चर फैक्टशीट, एमएसएसआरएफ।"},
@@ -160,6 +160,17 @@ GEN_TTS_MODEL = os.environ.get('GEN_TTS_MODEL', 'gemini-3.8-flash-lite-tts')
 TTS_PROVIDER = os.environ.get('TTS_PROVIDER') or ('gemini' if GEMINI_KEY else 'client')
 TTS_ON = TTS_PROVIDER == 'gemini' and bool(GEMINI_KEY)
 TTS_LOG = []
+TTS_CACHE = {}  # (exact reply text, tts model, tts voice, provider chain, piper endpoint) -> (mime, audio bytes, voice that served): the grounded answers and greetings are fixed strings, so an identical repeat reply is re-spoken from memory instead of re-synthesizing on the slow free-tier voice host (measured 29 Nov: a 267-char Hindi answer took 15.9 s through Piper there). A hit also spends no provider quota. Every output-affecting parameter is in the key: text, GEN_TTS_MODEL, GEN_TTS_VOICE, TTS_PROVIDER and the piper endpoint; spoken language derives from the text itself. The entry records which voice served, so a repeated reply keeps the same voice through the call instead of flipping between providers.
+TTS_CACHE_BYTES = [0]
+TTS_CACHE_MAX_BYTES = int(os.environ.get('TTS_CACHE_MAX_BYTES', str(24 * 1024 * 1024)))  # memory bound in bytes, not entry count; oldest entries evict first
+def _tts_key(t):
+    return (t, GEN_TTS_MODEL, os.environ.get('GEN_TTS_VOICE', 'Kore'), TTS_PROVIDER, TR_URL.rsplit('/api/', 1)[0])
+def _tts_cache_put(k, v):
+    if len(v[1]) > TTS_CACHE_MAX_BYTES: return
+    while TTS_CACHE and TTS_CACHE_BYTES[0] + len(v[1]) > TTS_CACHE_MAX_BYTES:
+        TTS_CACHE_BYTES[0] -= len(TTS_CACHE.pop(next(iter(TTS_CACHE)))[1])
+    TTS_CACHE[k] = v
+    TTS_CACHE_BYTES[0] += len(v[1])
 def gemini_tts(text):
     """Server voice (Gemini free tier) for the public sample's replies: it reads the same reply text the chat already shows. Returns (mime, bytes) or None; the client falls back to its device voice. One attempt, no retry, strict caps."""
     import urllib.request, base64 as _b64
@@ -177,6 +188,20 @@ def gemini_tts(text):
             if d and d.get('data'): return (d.get('mimeType') or d.get('mime_type') or 'audio/wav'), _b64.b64decode(d['data'])
     except Exception: return None
     return None
+def piper_tts(text):
+    """Fallback server voice through the free voice host's Piper endpoint (WAV, no key needed there). Only the public sample's reply text goes there, and only when Gemini TTS is off, busy or capped. Upstream caps: 400 chars, its own per-day and per-IP limits; longer replies or any failure fall through to the device voice."""
+    import urllib.request, urllib.parse
+    text = (text or '').strip()
+    if not TTS_ON or not text or len(text) > 380: return None  # no server voice at all unless the server voice is configured
+    if re.search(r'[\u0D00-\u0D7F]', text): lang = 'ml'
+    elif re.search(r'[\u0900-\u097F]', text): lang = 'hi'
+    else: lang = 'en'
+    url = (os.environ.get('KS_PIPER_URL') if os.environ.get('KS_TEST_MODE') == '1' else None) or (TR_URL.rsplit('/api/', 1)[0] + '/api/speak')
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, urllib.parse.urlencode({'text': text, 'lang': lang}).encode()), timeout=40) as r:
+            data = r.read(4 * 1024 * 1024)
+        return data if data[:4] == b'RIFF' else None
+    except Exception: return None
 CALL_LANG = {}  # (phone, call) -> 'hi' / 'ml': a bare "yes" or "no" is answered in the language of the draft it confirms
 def _route(path, b):
     r = _route0(path, b)
@@ -211,7 +236,7 @@ def _route0(path, b):
             elif i == 'ledger_sale' and r.get('draft_id') and RI.parse_ml(u) and RI.is_malayalam_input(u): s = L.readback_ml(p['extraction'])  # Manglish/Malayalam input: PRD sample wording (unverified Malayalam)
             return {'intent': i, 'say': s}
         if i == 'query_balance': return {'intent': i, 'say': L.query_balance(DB, f, p['period'], today())}
-        if i == 'scheme_query': return {'intent': i, 'say': (L.scheme_answer(DB, p['scheme']) if SCHEMES_ON else SCHEMES_OFF_MSG)}
+        if i == 'scheme_query': return {'intent': i, 'say': (L.scheme_answer(DB, p['scheme'], RI.is_hindi_input(u) and not RI.is_malayalam_input(u)) if SCHEMES_ON else SCHEMES_OFF_MSG)}
         if i == 'set_reminder':
             msg, when = RI.reminder_parts(p.get('text', ''), today())
             if not msg: return {'intent': i, 'say': 'What should I remind you about?'}
@@ -368,9 +393,10 @@ def transcribe(b, sample):
             return 502, {'error': 'Speech service did not answer. Please try again in a few seconds, or type.'}
     t = ' '.join((j.get('text') or '').split())[:300]
     core = re.sub(r'[^\w]+', ' ', t.lower(), flags=re.U).strip()
-    if t.lower().strip(' .,!?।\u0964') in TR_SHORT_OK: return 200, {'text': t, 'draft_only': True, 'stt': stt}  # a spoken yes or no is the whole confirmation step; the length filter must not eat it
-    if len(core) <= 3 or core in TR_JUNK: return 200, {'error': 'No clear speech heard. Please try again or type.'}
-    return 200, {'text': t, 'draft_only': True, 'stt': stt}
+    ms = int((time.time() - now) * 1000)  # measured server-side turn stage, surfaced so real use can be timed without extra calls
+    if t.lower().strip(' .,!?।\u0964') in TR_SHORT_OK: return 200, {'text': t, 'draft_only': True, 'stt': stt, 'ms': ms}  # a spoken yes or no is the whole confirmation step; the length filter must not eat it
+    if len(core) <= 3 or core in TR_JUNK: return 200, {'error': 'No clear speech heard. Please try again or type.', 'ms': ms}
+    return 200, {'text': t, 'draft_only': True, 'stt': stt, 'ms': ms}
 try: FARMER_KEYS = json.loads(os.environ.get('FARMER_KEY_HASHES', '') or '{}')  # {phone: sha256(key)}; hashes only, the key itself is held by the farmer
 except Exception: FARMER_KEYS = {}
 def key_ok(phone, hdr):
@@ -412,10 +438,22 @@ def dash_route(op, b, hdr):
     if op == '/transcribe': return transcribe(b, sample)
     if op == '/tts':
         if not sample: return 403, {'error': 'Server voice replies are on the public sample only. Signed-in replies use your device voice.'}  # a private farmer's reply text never goes to the voice model
-        w = gemini_tts(str(b.get('text') or ''))
-        if not w: return 200, {'audio': None}  # off, busy or capped: the client falls back to its device voice
+        t0 = time.time(); txt = str(b.get('text') or '')
+        hit = TTS_CACHE.get(_tts_key(txt))
+        if hit:
+            import base64 as _b64
+            return 200, {'audio': _b64.b64encode(hit[1]).decode(), 'mime': hit[0], 'voice': hit[2], 'cached': True, 'ms': int((time.time() - t0) * 1000)}  # identical fixed reply re-spoken without re-synthesizing
+        w = gemini_tts(txt)
+        if not w:
+            p = piper_tts(txt)
+            if p:
+                import base64 as _b64
+                _tts_cache_put(_tts_key(txt), ('audio/wav', p, 'piper'))
+                return 200, {'audio': _b64.b64encode(p).decode(), 'mime': 'audio/wav', 'voice': 'piper', 'ms': int((time.time() - t0) * 1000)}
+            return 200, {'audio': None, 'ms': int((time.time() - t0) * 1000)}  # off, busy or capped: the client falls back to its device voice
         import base64 as _b64
-        return 200, {'audio': _b64.b64encode(w[1]).decode(), 'mime': w[0]}
+        _tts_cache_put(_tts_key(txt), (w[0], w[1], 'gemini'))
+        return 200, {'audio': _b64.b64encode(w[1]).decode(), 'mime': w[0], 'voice': 'gemini', 'ms': int((time.time() - t0) * 1000)}
     b = dict(b); b['phone'] = phone; b['call_id'] = ('dash-' + str(b.get('call_id', '')))[:80]
     b['_llm'] = bool(sample)  # server-set: only the public sample talks to the chat model, never a signed-in private farmer
     res = route(op, b)
