@@ -515,7 +515,76 @@ try:
     check(s4 == 200 and 'did not understand' in r4.get('say', ''), 'model failure falls back to the fixed reply ' + str(r4))
     n = len(_LREQ); s5, r5 = _say('I sold 50 kg onion for 900 rupees')
     check(r5.get('intent') == 'ledger_sale' and 'Save this?' in r5.get('say', '') and len(_LREQ) == n, 'ledger lines never reach the model and still need a yes ' + str(r5))
+    cfg = json.loads(urllib.request.urlopen('http://127.0.0.1:8184/dash/config').read())
+    check(cfg.get('tts') == 'client', 'without a gemini key the config keeps the device voice ' + str(cfg))
+    s6, r6 = post_dash(8184, 'tts', {'text': 'Hello farmer'}, '')
+    check(s6 == 200 and r6.get('audio') is None, 'without a gemini key the voice route returns no audio ' + str((s6, r6)))
 finally:
     _lp.terminate(); _lp.wait(); _ls.shutdown()
+
+# ---- Gemini provider: chat + server voice, mocked endpoints, no network, no real key
+_GREQ = []; _TREQ = []
+class _GH(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        b = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if (b.get('generationConfig') or {}).get('responseModalities') == ['AUDIO']:
+            _TREQ.append(b)
+            t = b['contents'][-1]['parts'][0]['text']
+            if 'boom' in t: self.send_response(500); self.end_headers(); return
+            d = json.dumps({'candidates': [{'content': {'parts': [{'inlineData': {'mimeType': 'audio/wav', 'data': _b64.b64encode(b'RIFFsynth').decode()}}]}}]}).encode()
+        else:
+            _GREQ.append(b)
+            u = b['contents'][-1]['parts'][0]['text']
+            if 'boom' in u or 'gfails' in u: self.send_response(500); self.end_headers(); return
+            r = 'I saved your sale.' if 'savething' in u else 'Namaste from Gemini, turns=%d' % len(b['contents'])
+            d = json.dumps({'candidates': [{'content': {'parts': [{'text': r}]}}]}).encode()
+        self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
+    def log_message(self, *a): pass
+_gs = http.server.ThreadingHTTPServer(('127.0.0.1', 8185), _GH); threading.Thread(target=_gs.serve_forever, daemon=True).start()
+class _SH2(http.server.BaseHTTPRequestHandler):  # sarvam fallback mock for this block (the earlier one is shut down)
+    def do_POST(self):
+        b = json.loads(self.rfile.read(int(self.headers['Content-Length']))); u = b['messages'][-1]['content']
+        if 'boom' in u: self.send_response(500); self.end_headers(); return
+        d = json.dumps({'choices': [{'message': {'content': 'Hello Irfan, turns=%d' % len(b['messages'])}}]}).encode(); self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
+    def log_message(self, *a): pass
+_ls2 = http.server.ThreadingHTTPServer(('127.0.0.1', 8187), _SH2); threading.Thread(target=_ls2.serve_forever, daemon=True).start()
+_gdb = tempfile.mktemp(); _fk2 = hashlib.sha256(b'fk2').hexdigest()
+_genv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=_gdb, PORT='8186', KS_TEST_MODE='1', KS_GEMINI_URL='http://127.0.0.1:8185/x', KS_TTS_URL='http://127.0.0.1:8185/x', GEMINI_API_KEY='k', KS_LLM_URL='http://127.0.0.1:8187/x', SARVAM_API_KEY='k', LLM_ON='1', FARMER_KEY_HASHES=json.dumps({'+919000000002': _fk2}))
+_gp = subprocess.Popen([sys.executable, 'adapter.py'], env=_genv)
+try:
+    time.sleep(2)
+    def _gsay(t): return post_dash(8186, 'say', {'utterance': t}, '')
+    s1, r1 = _gsay('hi my name is Irfan'); s2, r2 = _gsay('and what is your job')
+    check(r1.get('intent') == 'chat' and 'Gemini' in r1.get('say', ''), 'gemini provider answers small talk ' + str(r1))
+    check('turns=3' in r2.get('say', ''), 'gemini provider sees earlier turns ' + str(r2))
+    check(_GREQ and _GREQ[0]['systemInstruction']['parts'][0]['text'] == _sp and _GREQ[0]['contents'][0]['role'] == 'user', 'gemini gets the same system prompt and user/model roles')
+    check(all('AIza' not in json.dumps(q) and 'x-goog-api-key' not in json.dumps(q) for q in _GREQ + _TREQ), 'the key travels in a header, never inside the request body')
+    s3, r3 = _gsay('savething')
+    check('saved' not in r3.get('say', '').lower(), 'gemini text claiming a save is dropped (the fallback provider or the fixed reply answers instead) ' + str(r3))
+    n = len(_GREQ); _f1s, _f1 = _gsay('The leaves of my tomato plants are turning yellow. What should I do?')
+    check(_f1.get('intent') == 'farm_guidance' and _f1.get('grounded') is True and len(_GREQ) == n, 'grounded farming answers never reach gemini either ' + str(_f1.get('intent')))
+    s5, r5 = _gsay('I sold 50 kg onion for 900 rupees')
+    check(r5.get('intent') == 'ledger_sale' and 'Save this?' in r5.get('say', '') and len(_GREQ) == n, 'ledger lines never reach gemini and still need a yes ' + str(r5))
+    _gsay('no')  # discard the open draft so later turns are not treated as confirmations
+    s4, r4 = _gsay('gfails')
+    check(r4.get('intent') == 'chat' and 'Hello Irfan' in r4.get('say', ''), 'a gemini failure falls back to sarvam ' + str(r4))
+    s6, r6 = _gsay('boom')
+    check(s6 == 200 and 'did not understand' in r6.get('say', ''), 'when every provider fails the fixed reply answers ' + str(r6))
+    cfg = json.loads(urllib.request.urlopen('http://127.0.0.1:8186/dash/config').read())
+    check(cfg.get('tts') == 'server', 'config advertises the server voice when the gemini key is set ' + str(cfg))
+    s, r = post_dash(8186, 'tts', {'text': 'Hello farmer'}, '')
+    check(s == 200 and r.get('audio') and r.get('mime') == 'audio/wav' and _b64.b64decode(r['audio']) == b'RIFFsynth', 'sample voice returns wav audio ' + str((s, r.get('mime'))))
+    check(_TREQ and _TREQ[-1]['contents'][0]['parts'][0]['text'] == 'Hello farmer' and 'speechConfig' in json.dumps(_TREQ[-1]['generationConfig']), 'the voice call sends only the reply text')
+    s, r = post_dash(8186, 'tts', {'text': 'boom'}, '')
+    check(s == 200 and r.get('audio') is None, 'a voice failure returns no audio so the client falls back to its device voice ' + str((s, r)))
+    s, r = post_dash(8186, 'tts', {'phone': '+919000000002', 'text': 'x'}, 'badkey')
+    check(s == 401, 'a wrong farmer key on the voice route is unauthorized ' + str(s))
+    s, r = post_dash(8186, 'tts', {'phone': '+919000000002', 'text': 'x'}, 'fk2')
+    check(s == 403 and not r.get('audio'), 'a signed-in private farmer gets no server voice: reply text stays on the device ' + str(s))
+    for _ in range(4): post_dash(8186, 'tts', {'text': 'cap check'}, '')
+    s, r = post_dash(8186, 'tts', {'text': 'cap check'}, '')
+    check(r.get('audio') is None, 'the voice cap stops a burst (4 per minute) and the client would fall back ' + str(r))
+finally:
+    _gp.terminate(); _gp.wait(); _gs.shutdown(); _ls2.shutdown()
 
 print('call claim tests passed:', ok)
