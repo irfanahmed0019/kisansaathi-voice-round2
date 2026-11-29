@@ -527,6 +527,14 @@ _GREQ = []; _TREQ = []
 class _GH(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         b = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        _parts = b['contents'][-1]['parts']
+        if any('inline_data' in p or 'inlineData' in p for p in _parts):
+            _GREQ.append(b)
+            _raw = _b64.b64decode((_parts[1].get('inline_data') or _parts[1].get('inlineData'))['data'])
+            if _raw.startswith(b'BOOM'): self.send_response(500); self.end_headers(); return
+            _t = 'NOSPEECH' if _raw.startswith(b'NOSND') else 'mock gemini transcript'
+            d = json.dumps({'candidates': [{'content': {'parts': [{'text': _t}]}}]}).encode()
+            self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d); return
         if (b.get('generationConfig') or {}).get('responseModalities') == ['AUDIO']:
             _TREQ.append(b)
             t = b['contents'][-1]['parts'][0]['text']
@@ -549,7 +557,14 @@ class _SH2(http.server.BaseHTTPRequestHandler):  # sarvam fallback mock for this
     def log_message(self, *a): pass
 _ls2 = http.server.ThreadingHTTPServer(('127.0.0.1', 8187), _SH2); threading.Thread(target=_ls2.serve_forever, daemon=True).start()
 _gdb = tempfile.mktemp(); _fk2 = hashlib.sha256(b'fk2').hexdigest()
-_genv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=_gdb, PORT='8186', KS_TEST_MODE='1', KS_GEMINI_URL='http://127.0.0.1:8185/x', KS_TTS_URL='http://127.0.0.1:8185/x', GEMINI_API_KEY='k', KS_LLM_URL='http://127.0.0.1:8187/x', SARVAM_API_KEY='k', LLM_ON='1', FARMER_KEY_HASHES=json.dumps({'+919000000002': _fk2}))
+class _TH2(http.server.BaseHTTPRequestHandler):  # whisper fallback mock for the gemini block
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length', 0))); _TRN2['n'] += 1
+        d = json.dumps({'text': 'whisper transcript'}).encode(); self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
+    def log_message(self, *a): pass
+_TRN2 = {'n': 0}
+_th2 = http.server.ThreadingHTTPServer(('127.0.0.1', 8188), _TH2); threading.Thread(target=_th2.serve_forever, daemon=True).start()
+_genv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=_gdb, PORT='8186', KS_TEST_MODE='1', KS_GEMINI_URL='http://127.0.0.1:8185/x', KS_TTS_URL='http://127.0.0.1:8185/x', GEMINI_API_KEY='k', KS_LLM_URL='http://127.0.0.1:8187/x', SARVAM_API_KEY='k', LLM_ON='1', FARMER_KEY_HASHES=json.dumps({'+919000000002': _fk2}), TRANSCRIBE_URL='http://127.0.0.1:8188/t', TR_RETRY_WAIT='0.05')
 _gp = subprocess.Popen([sys.executable, 'adapter.py'], env=_genv)
 try:
     time.sleep(2)
@@ -584,7 +599,19 @@ try:
     for _ in range(4): post_dash(8186, 'tts', {'text': 'cap check'}, '')
     s, r = post_dash(8186, 'tts', {'text': 'cap check'}, '')
     check(r.get('audio') is None, 'the voice cap stops a burst (4 per minute) and the client would fall back ' + str(r))
+    _aud2 = _b64.b64encode(b'x' * 2000).decode()
+    _gn = len(_GREQ)
+    s, r = post_dash(8186, 'transcribe', {'audio': _aud2, 'lang': 'en', 'mime': 'audio/webm'}, '')
+    check(s == 200 and r.get('text') == 'mock gemini transcript' and r.get('stt') == 'gemini', 'sample speech is transcribed by gemini ' + str((s, r)))
+    check(len(_GREQ) == _gn + 1 and any('inline_data' in p or 'inlineData' in p for p in _GREQ[-1]['contents'][-1]['parts']) and 'English' in _GREQ[-1]['contents'][-1]['parts'][0]['text'], 'the transcription call sends the audio inline with a transcribe-only prompt')
+    s, r = post_dash(8186, 'transcribe', {'audio': _b64.b64encode(b'NOSND' + b'x' * 2000).decode(), 'lang': 'en'}, '')
+    check(s == 200 and 'error' in r and _TRN2['n'] == 0, 'gemini reporting no clear speech does not fall through to whisper ' + str((s, r)))
+    s, r = post_dash(8186, 'transcribe', {'audio': _b64.b64encode(b'BOOM' + b'x' * 2000).decode(), 'lang': 'en'}, '')
+    check(s == 200 and r.get('text') == 'whisper transcript' and r.get('stt') == 'whisper' and _TRN2['n'] == 1, 'a gemini transcription failure falls back to the whisper host ' + str((s, r)))
+    _gn = len(_GREQ)
+    s, r = post_dash(8186, 'transcribe', {'phone': '+919000000002', 'audio': _aud2, 'lang': 'en'}, 'fk2')
+    check(s == 200 and r.get('stt') == 'whisper' and len(_GREQ) == _gn, 'a signed-in private farmer speech never reaches gemini ' + str((s, r)))
 finally:
-    _gp.terminate(); _gp.wait(); _gs.shutdown(); _ls2.shutdown()
+    _gp.terminate(); _gp.wait(); _gs.shutdown(); _ls2.shutdown(); _th2.shutdown()
 
 print('call claim tests passed:', ok)
