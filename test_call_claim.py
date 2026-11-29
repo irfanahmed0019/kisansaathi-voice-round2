@@ -418,6 +418,27 @@ for _u in ('So what are the loans available for my rice cultivation', 'what loan
     check(_RI.parse(_u, False)['intent'] == 'scheme_query' and _RI.parse(_u, False)['scheme'] == 'kcc', 'loan question routes to the checked KCC record %r' % _u)
 check(_RI.parse('मुझे फसल के लिए कर्ज चाहिए', False).get('scheme') == 'kcc' and _RI.parse('കൃഷിക്ക് വായ്പ എവിടെ കിട്ടും', False).get('scheme') == 'kcc', 'Hindi and Malayalam loan words route to KCC')
 check(_RI.parse('I sold 50 kg onion for 900 rupees', False)['intent'] == 'ledger_sale', 'a ledger sentence with money still parses as a sale, not a scheme query')
+# Hindi scheme routing: positives and negatives (rules only, offline)
+for _u, _k in (('पीएम किसान योजना के बारे में बताओ', 'pm-kisan'), ('पी एम किसान', 'pm-kisan'), ('प्रधानमंत्री किसान सम्मान निधि', 'pm-kisan'), ('फसल बीमा क्या है', 'pmfby'), ('फ़सल बीमा', 'pmfby'), ('किसान क्रेडिट कार्ड', 'kcc'), ('केसीसी', 'kcc'), ('कौन सी योजना है', '')):
+    _p = _RI.parse(_u, False)
+    check(_p['intent'] == 'scheme_query' and _p.get('scheme') == _k, 'Hindi scheme phrase routes %r -> %r (got %r)' % (_u, _k, _p))
+for _u in ('कौन सी योजना है', 'योजना', 'कोई सरकारी योजना बताओ', 'किसानों के लिए क्या योजना है', 'योजना के बारे में जानकारी चाहिए'):
+    check(_RI.parse(_u, False)['intent'] == 'scheme_query', 'actual Hindi scheme inquiry still routes %r' % _u)
+for _u in ('मैंने खेत के लिए योजना बनाई', 'कल खेत की योजना बनानी है', 'मैं योजना बना रहा हूँ टमाटर बोने की', 'हमारी योजना अगले हफ्ते बुवाई की है'):
+    check(_RI.parse(_u, False)['intent'] != 'scheme_query', 'ordinary Hindi plan sentence is not a scheme query %r' % _u)
+for _u in ('500 रुपये का टमाटर बेचा', '50 किलो प्याज 900 रुपये में बेचा', 'टमाटर के पत्ते पीले हो रहे हैं', 'आज का मौसम कैसा है', 'नमस्ते', 'हाँ'):
+    check(_RI.parse(_u, False)['intent'] not in ('scheme_query',), 'Hindi non-scheme phrase is not routed to schemes %r' % _u)
+check(_RI.parse('500 रुपये का टमाटर बेचा', False)['intent'] == 'ledger_sale', 'Hindi sale sentence still a sale')
+import tempfile as _tf2
+_sdb = _L.connect(_tf2.mktemp(suffix='.db')); _L.seed_schemes(_sdb)
+for _k in ('pm-kisan', 'pmfby', 'kcc'):
+    _en = _L.scheme_answer(_sdb, _k); _hi = _L.scheme_answer(_sdb, _k, True)
+    check('2026-11-29' in _hi and 'http' in _hi and 'सहेजा हुआ सारांश' in _hi and 'लाइव खोज नहीं' in _hi and 'पात्रता तय नहीं करता' in _hi, 'Hindi %s answer has source, date, saved-summary and no-eligibility wording' % _k)
+import re as _re2
+_nums = lambda t: sorted(set(_re2.findall(r'\d[\d,]*(?:\.\d+)?', _re2.sub(r'https?://\S+', '', t))) - {'2026', '11', '29'})
+check(_nums(_L.scheme_answer(_sdb, 'pm-kisan', True)) == _nums(_L.scheme_answer(_sdb, 'pm-kisan')), 'Hindi PM-KISAN has the same numbers as English: %s vs %s' % (_nums(_L.scheme_answer(_sdb, 'pm-kisan', True)), _nums(_L.scheme_answer(_sdb, 'pm-kisan'))))
+check(_nums(_L.scheme_answer(_sdb, 'kcc', True)) == [] and _nums(_L.scheme_answer(_sdb, 'pmfby', True)) == [], 'Hindi KCC and PMFBY quote no financial numbers')
+check(_L.scheme_answer(_sdb, 'soil-health-card', True).startswith('मेरे पास इनके जाँचे हुए रिकॉर्ड हैं') and 'Soil' not in _L.scheme_answer(_sdb, 'soil-health-card', True), 'unserved scheme gets the Hindi checked-records-only message')
 # speech-to-text: the free voice host answers 502 while it wakes; the read-only transcribe call retries instead of failing the farmer
 import base64 as _b64t
 _TRN = {'n': 0, 'fail': 2}; _TXT = {'t': 'I sold fifty kilo onion for nine hundred'}
@@ -536,7 +557,12 @@ class _GH(http.server.BaseHTTPRequestHandler):
             _GREQ.append(b)
             _raw = _b64.b64decode((_parts[1].get('inline_data') or _parts[1].get('inlineData'))['data'])
             if _raw.startswith(b'BOOM'): self.send_response(500); self.end_headers(); return
-            _t = 'NOSPEECH' if _raw.startswith(b'NOSND') else 'mock gemini transcript'
+            _t = ('NOSPEECH' if _raw.startswith(b'NOSND')
+                  else 'I sold 50 kg onion for 900 rupees' if _raw.startswith(b'SALEQ')
+                  else 'yes' if _raw.startswith(b'YESQQ')
+                  else 'what is my balance this month' if _raw.startswith(b'BALQQ')
+                  else 'remind me to pay labour tomorrow' if _raw.startswith(b'REMQQ')
+                  else 'mock gemini transcript')
             d = json.dumps({'candidates': [{'content': {'parts': [{'text': _t}]}}]}).encode()
             self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d); return
         if (b.get('generationConfig') or {}).get('responseModalities') == ['AUDIO']:
@@ -568,7 +594,15 @@ class _TH2(http.server.BaseHTTPRequestHandler):  # whisper fallback mock for the
     def log_message(self, *a): pass
 _TRN2 = {'n': 0}
 _th2 = http.server.ThreadingHTTPServer(('127.0.0.1', 8188), _TH2); threading.Thread(target=_th2.serve_forever, daemon=True).start()
-_genv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=_gdb, PORT='8186', KS_TEST_MODE='1', KS_GEMINI_URL='http://127.0.0.1:8185/x', KS_TTS_URL='http://127.0.0.1:8185/x', GEMINI_API_KEY='k', KS_LLM_URL='http://127.0.0.1:8187/x', SARVAM_API_KEY='k', LLM_ON='1', FARMER_KEY_HASHES=json.dumps({'+919000000002': _fk2}), TRANSCRIBE_URL='http://127.0.0.1:8188/t', TR_RETRY_WAIT='0.05')
+_PPR = {'n': 0, 'mode': 'ok'}
+class _PH(http.server.BaseHTTPRequestHandler):  # piper fallback mock on the voice host
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get('Content-Length', 0))); _PPR['n'] += 1
+        if _PPR['mode'] == 'fail': self.send_response(503); self.send_header('Content-Length', '0'); self.end_headers(); return
+        d = b'RIFFpiper-mock-wav'; self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
+    def log_message(self, *a): pass
+_ph = http.server.ThreadingHTTPServer(('127.0.0.1', 8189), _PH); threading.Thread(target=_ph.serve_forever, daemon=True).start()
+_genv = dict(os.environ, MODE='hybrid', ADAPTER_TOKEN='x', DB_PATH=_gdb, PORT='8186', KS_TEST_MODE='1', KS_GEMINI_URL='http://127.0.0.1:8185/x', KS_TTS_URL='http://127.0.0.1:8185/x', GEMINI_API_KEY='k', KS_LLM_URL='http://127.0.0.1:8187/x', SARVAM_API_KEY='k', LLM_ON='1', FARMER_KEY_HASHES=json.dumps({'+919000000002': _fk2}), TRANSCRIBE_URL='http://127.0.0.1:8188/t', KS_PIPER_URL='http://127.0.0.1:8189/speak', TR_RETRY_WAIT='0.05')
 _gp = subprocess.Popen([sys.executable, 'adapter.py'], env=_genv)
 try:
     time.sleep(2)
@@ -582,6 +616,15 @@ try:
     check('saved' not in r3.get('say', '').lower(), 'gemini text claiming a save is dropped (the fallback provider or the fixed reply answers instead) ' + str(r3))
     n = len(_GREQ); _f1s, _f1 = _gsay('The leaves of my tomato plants are turning yellow. What should I do?')
     check(_f1.get('intent') == 'farm_guidance' and _f1.get('grounded') is True and len(_GREQ) == n, 'grounded farming answers never reach gemini either ' + str(_f1.get('intent')))
+    _hi1s, _hi1 = _gsay('मेरे तमाचर के पत्ते पीले हो रही हैं')
+    check(_hi1.get('intent') == 'farm_guidance' and _hi1.get('grounded') is True and 'टीएनएयू' in _hi1.get('say', '') and len(_GREQ) == n, 'the observed Whisper mis-hearing तमाचर still gets the grounded Hindi tomato answer ' + str(_hi1.get('intent')))
+    _hi2s, _hi2 = _gsay('मेरे तमाचर के पत्ते मुड़ रहे हैं')
+    check(_hi2.get('intent') == 'farm_guidance' and _hi2.get('grounded') is True and 'मरोड़' in _hi2.get('say', ''), 'तमाचर with curled leaves goes to the leaf-curl case, not yellow-leaf ' + str(_hi2.get('say', '')[:30]))
+    _hi3s, _hi3 = _gsay('मेरे बैंगन के पत्ते पीले हो रहे हैं, क्या करूं?')
+    check(_hi3.get('intent') == 'farm_guidance' and _hi3.get('grounded') is False and 'जाँची हुई' in _hi3.get('say', ''), 'an uncovered crop question in Hindi still abstains with the KVK referral ' + str(_hi3.get('intent')))
+    _hi4s, _hi4 = _gsay('मेरे बैंगन के पत्ते पीले हो रही हैं')
+    check(_hi4.get('intent') != 'farm_guidance' or _hi4.get('grounded') is False, 'an uncovered crop statement in Hindi never gets generated advice ' + str(_hi4.get('intent')))
+    n = len(_GREQ)  # refreshed after the Hindi robustness checks, which legitimately include one chat-refusal call
     s5, r5 = _gsay('I sold 50 kg onion for 900 rupees')
     check(r5.get('intent') == 'ledger_sale' and 'Save this?' in r5.get('say', '') and len(_GREQ) == n, 'ledger lines never reach gemini and still need a yes ' + str(r5))
     _gsay('no')  # discard the open draft so later turns are not treated as confirmations
@@ -594,15 +637,29 @@ try:
     s, r = post_dash(8186, 'tts', {'text': 'Hello farmer'}, '')
     check(s == 200 and r.get('audio') and r.get('mime') == 'audio/wav' and _b64.b64decode(r['audio']) == b'RIFFsynth', 'sample voice returns wav audio ' + str((s, r.get('mime'))))
     check(_TREQ and _TREQ[-1]['contents'][0]['parts'][0]['text'] == 'Hello farmer' and 'speechConfig' in json.dumps(_TREQ[-1]['generationConfig']), 'the voice call sends only the reply text')
+    _tn = len(_TREQ)
+    s, r = post_dash(8186, 'tts', {'text': 'Hello farmer'}, '')
+    check(s == 200 and r.get('cached') is True and _b64.b64decode(r['audio']) == b'RIFFsynth' and len(_TREQ) == _tn, 'an identical repeat reply is re-spoken from cache without another voice call ' + str((s, r.get('cached'))))
+    _pn = _PPR['n']
     s, r = post_dash(8186, 'tts', {'text': 'boom'}, '')
-    check(s == 200 and r.get('audio') is None, 'a voice failure returns no audio so the client falls back to its device voice ' + str((s, r)))
+    check(s == 200 and r.get('voice') == 'piper' and _b64.b64decode(r['audio']) == b'RIFFpiper-mock-wav' and _PPR['n'] == _pn + 1, 'when the gemini voice fails the piper fallback on the voice host answers ' + str((s, r.get('voice'))))
+    s, r = post_dash(8186, 'tts', {'text': 'boom'}, '')
+    check(s == 200 and r.get('voice') == 'piper' and r.get('cached') is True and _PPR['n'] == _pn + 1, 'the piper-voiced repeat comes from cache without hitting the voice host ' + str((s, r.get('cached'))))
+    _PPR['mode'] = 'fail'
+    s, r = post_dash(8186, 'tts', {'text': 'boomx'}, '')
+    check(s == 200 and r.get('audio') is None, 'when both voices fail, no audio returns so the client falls back to its device voice ' + str((s, r)))
+    _pn = _PPR['n']
+    s, r = post_dash(8186, 'tts', {'text': 'boom' + 'x' * 400}, '')
+    check(s == 200 and r.get('audio') is None and _PPR['n'] == _pn, 'a reply over the piper length limit skips the fallback and uses the device voice ' + str(s))
     s, r = post_dash(8186, 'tts', {'phone': '+919000000002', 'text': 'x'}, 'badkey')
     check(s == 401, 'a wrong farmer key on the voice route is unauthorized ' + str(s))
     s, r = post_dash(8186, 'tts', {'phone': '+919000000002', 'text': 'x'}, 'fk2')
     check(s == 403 and not r.get('audio'), 'a signed-in private farmer gets no server voice: reply text stays on the device ' + str(s))
-    for _ in range(4): post_dash(8186, 'tts', {'text': 'cap check'}, '')
-    s, r = post_dash(8186, 'tts', {'text': 'cap check'}, '')
+    _PPR['mode'] = 'fail'  # isolate the gemini cap: piper failing means a capped call must return no audio
+    for _i in range(4): post_dash(8186, 'tts', {'text': 'cap check %d' % _i}, '')
+    s, r = post_dash(8186, 'tts', {'text': 'cap check 4'}, '')
     check(r.get('audio') is None, 'the voice cap stops a burst (4 per minute) and the client would fall back ' + str(r))
+    _PPR['mode'] = 'ok'
     _aud2 = _b64.b64encode(b'x' * 2000).decode()
     _gn = len(_GREQ)
     s, r = post_dash(8186, 'transcribe', {'audio': _aud2, 'lang': 'en', 'mime': 'audio/webm'}, '')
@@ -615,7 +672,55 @@ try:
     _gn = len(_GREQ)
     s, r = post_dash(8186, 'transcribe', {'phone': '+919000000002', 'audio': _aud2, 'lang': 'en'}, 'fk2')
     check(s == 200 and r.get('stt') == 'whisper' and len(_GREQ) == _gn, 'a signed-in private farmer speech never reaches gemini ' + str((s, r)))
+    # voice-path chain on a FRESH adapter (port 8190, same mocks): its own honest 6/min transcribe budget, shipped caps unchanged. The call UI's exact per-turn sequence transcribe -> say (same call_id) -> tts, over the dash endpoints with mocked providers (no live quota).
+    _genv2 = dict(_genv, PORT='8190', DB_PATH=tempfile.mktemp(suffix='.db'))
+    _gp2 = subprocess.Popen([sys.executable, 'adapter.py'], env=_genv2)
+    time.sleep(2)
+    _cid = 'voice-chain-1'
+    def _vchain(aud):
+        s, r = post_dash(8190, 'transcribe', {'audio': _b64.b64encode(aud + b'y' * 2000).decode(), 'lang': 'en'}, '')
+        assert s == 200 and r.get('text'), (s, r)
+        s2, r2 = post_dash(8190, 'say', {'utterance': r['text'], 'call_id': _cid}, '')
+        assert s2 == 200, (s2, r2)
+        s3, r3 = post_dash(8190, 'tts', {'text': r2.get('say', '')}, '')
+        assert s3 == 200, (s3, r3)
+        return r, r2, r3
+    _t1, _d1, _v1 = _vchain(b'SALEQ')
+    check(_t1.get('stt') == 'gemini' and _d1.get('intent') == 'ledger_sale' and 'Save this?' in _d1.get('say', '') and _d1.get('awaiting') is True, 'voice chain: a spoken sale becomes a draft that waits for a yes on the same call ' + str((_t1.get('stt'), _d1.get('intent'), _d1.get('awaiting'))))
+    check(_v1.get('audio'), 'voice chain: the draft question is spoken back with server audio ' + str((_v1.get('voice'), _v1.get('cached'))))
+    _t2, _d2, _v2 = _vchain(b'YESQQ')
+    check(_d2.get('intent') == 'confirm_reply' and 'aved' in _d2.get('say', '') and _d2.get('awaiting') is False, 'voice chain: the spoken yes on the same call saves the sale ' + str((_d2.get('intent'), _d2.get('say', '')[:60])))
+    _t3, _d3, _v3 = _vchain(b'BALQQ')
+    check(_d3.get('intent') == 'query_balance' and '900' in _d3.get('say', ''), 'voice chain: the spoken balance question answers with the just-saved 900 ' + str(_d3.get('say', '')[:80]))
+    _t4, _d4, _v4 = _vchain(b'REMQQ')
+    check(_d4.get('intent') == 'set_reminder' and _d4.get('awaiting') is True, 'voice chain: a spoken reminder becomes a draft that waits for a yes ' + str((_d4.get('intent'), _d4.get('awaiting'))))
+    _t5, _d5, _v5 = _vchain(b'YESQQ')
+    check(_d5.get('intent') == 'confirm_reply' and _d5.get('awaiting') is False, 'voice chain: the spoken yes saves the reminder ' + str(_d5.get('say', '')[:60]))
+    s, r = post_dash(8190, 'reminders', {}, '')
+    check(s == 200 and any('pay labour' in str(x) for x in r.get('reminders', [])), 'voice chain: the saved reminder is listed on the dashboard ' + str(r)[:120])
+    _gp2.terminate(); _gp2.wait()
 finally:
     _gp.terminate(); _gp.wait(); _gs.shutdown(); _ls2.shutdown(); _th2.shutdown()
 
 print('call claim tests passed:', ok)
+
+# Voice-cache internals, exercised in-process against the shipped adapter module (not a copy).
+os.environ['DB_PATH'] = tempfile.mktemp(suffix='.db')
+os.environ.setdefault('ADAPTER_TOKEN', 'x')
+import adapter as _ad
+_ad.TTS_CACHE.clear(); _ad.TTS_CACHE_BYTES[0] = 0
+_ad.TTS_CACHE_MAX_BYTES = 100
+_ad._tts_cache_put(_ad._tts_key('a'), ('audio/wav', b'x' * 60, 'piper'))
+_ad._tts_cache_put(_ad._tts_key('b'), ('audio/wav', b'x' * 60, 'piper'))
+check(len(_ad.TTS_CACHE) == 1 and _ad._tts_key('b') in _ad.TTS_CACHE and _ad.TTS_CACHE_BYTES[0] == 60, 'the voice cache evicts the oldest entry when its byte budget is exceeded ' + str((_ad.TTS_CACHE_BYTES[0], len(_ad.TTS_CACHE))))
+_ad._tts_cache_put(_ad._tts_key('huge'), ('audio/wav', b'x' * 5000, 'piper'))
+check(_ad._tts_key('huge') not in _ad.TTS_CACHE, 'an entry bigger than the whole voice-cache budget is never stored')
+_k0 = _ad._tts_key('same text')
+os.environ['GEN_TTS_VOICE'] = 'OtherVoice'
+check(_ad._tts_key('same text') != _k0, 'the voice-cache key covers the configured voice, not the text alone')
+del os.environ['GEN_TTS_VOICE']
+_ad.GEN_TTS_MODEL = 'other-model'
+check(_ad._tts_key('same text') != _k0, 'the voice-cache key covers the configured model, not the text alone')
+_ad.TR_URL = 'http://other-host/api/transcribe'
+check(_ad._tts_key('same text') != _k0, 'the voice-cache key covers the piper endpoint, not the text alone')
+print('voice cache checks passed')
