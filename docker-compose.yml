@@ -10,6 +10,7 @@ services:
       MODE: demo
       PORT: "8090"
       DB_PATH: /data/ledger.db
+      SCHEMES_ON: "1"  # saved scheme summaries (KCC, PM-KISAN, PMFBY); static, no key needed
     volumes:
       - kisansaathi-data:/data
 volumes:
