@@ -142,6 +142,7 @@ def parse(utt, waiting):
     if re.search(r'pmfby|crop insurance|വിള\s*ഇൻഷുറൻസ്', t): return {'intent': 'scheme_query', 'scheme': 'pmfby'}
     if re.search(r'kshemanidhi', t): return {'intent': 'scheme_query', 'scheme': 'kerala-karshaka-kshemanidhi'}
     if re.search(r'kisan credit|\bkcc\b|കിസാൻ\s*ക്രെഡിറ്റ്', t): return {'intent': 'scheme_query', 'scheme': 'kcc'}
+    if re.search(r'\bloans?\b|\bborrow(?:ing)?\b|कर्ज़?|ऋण|ലോൺ|വായ്പ', t): return {'intent': 'scheme_query', 'scheme': 'kcc'}
     if re.search(r'soil health', t): return {'intent': 'scheme_query', 'scheme': 'soil-health-card'}
     if re.search(r'horticulture mission|\bmidh\b', t): return {'intent': 'scheme_query', 'scheme': 'midh-kerala'}
     if re.search(r'\bschemes?\b|kusum|\byojana\b|പദ്ധതി|paddhathi', t): return {'intent': 'scheme_query', 'scheme': ''}
