@@ -125,6 +125,58 @@ def llm_chat(key, text):
     del hist[:-12]
     if len(LLM_HIST) > 200: LLM_HIST.clear()
     return out
+GEMINI_KEY = os.environ.get('GEMINI_API_KEY', '')  # server-only: never sent to the browser, never logged
+GEN_CHAT_MODEL = os.environ.get('GEN_CHAT_MODEL', 'gemini-3.5-flash')  # 3.8/3.7 flash returned 503 high-demand on the free tier on 29 Nov; 3.5-flash answered in ~2 s
+CHAT_PROVIDER = os.environ.get('CHAT_PROVIDER') or ('gemini' if GEMINI_KEY else 'sarvam')  # Gemini first when its key is set; Sarvam stays as the fallback
+GEM_LOG = []
+def gemini_chat(key, text):
+    """Chat reply (Gemini free tier) for non-ledger talk in the public sample only. Same guards as llm_chat: text out only, never a save, one attempt with no retry, fixed fallback on any error."""
+    import urllib.request
+    if not GEMINI_KEY or not text or len(text) > 400: return None
+    now = time.time(); GEM_LOG[:] = [t for t in GEM_LOG if now - t < 86400]
+    if len(GEM_LOG) >= 300 or sum(1 for t in GEM_LOG if now - t < 60) >= 10: return None
+    hist = LLM_HIST.setdefault(key, [])
+    url = (os.environ.get('KS_GEMINI_URL') if os.environ.get('KS_TEST_MODE') == '1' else None) or ('https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent' % GEN_CHAT_MODEL)
+    msgs = [{'role': 'model' if m['role'] == 'assistant' else 'user', 'parts': [{'text': m['content']}]} for m in hist[-6:]] + [{'role': 'user', 'parts': [{'text': text}]}]
+    body = json.dumps({'systemInstruction': {'parts': [{'text': LLM_SYSTEM}]}, 'contents': msgs, 'generationConfig': {'maxOutputTokens': 1024, 'temperature': 0.5}}).encode()
+    req = urllib.request.Request(url, body, {'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY, 'User-Agent': 'kisansaathi/1'})
+    GEM_LOG.append(now)
+    try:
+        j = json.loads(urllib.request.urlopen(req, timeout=12).read())
+        out = ' '.join(''.join(p.get('text', '') for p in (j['candidates'][0]['content'].get('parts') or [])).split())[:320]
+    except Exception: return None
+    if not out or _LLM_BAD.search(out): return None
+    hist += [{'role': 'user', 'content': text}, {'role': 'assistant', 'content': out}]
+    del hist[:-12]
+    if len(LLM_HIST) > 200: LLM_HIST.clear()
+    return out
+def chat_reply(key, text):
+    """Provider chain for the public sample's chat: Gemini when its key is set, Sarvam as the fallback, else the fixed reply (None)."""
+    if CHAT_PROVIDER == 'gemini':
+        out = gemini_chat(key, text)
+        if out: return out
+    return llm_chat(key, text)
+GEN_TTS_MODEL = os.environ.get('GEN_TTS_MODEL', 'gemini-3.8-flash-lite-tts')
+TTS_PROVIDER = os.environ.get('TTS_PROVIDER') or ('gemini' if GEMINI_KEY else 'client')
+TTS_ON = TTS_PROVIDER == 'gemini' and bool(GEMINI_KEY)
+TTS_LOG = []
+def gemini_tts(text):
+    """Server voice (Gemini free tier) for the public sample's replies: it reads the same reply text the chat already shows. Returns (mime, bytes) or None; the client falls back to its device voice. One attempt, no retry, strict caps."""
+    import urllib.request, base64 as _b64
+    if not TTS_ON or not text or len(text) > 600: return None
+    now = time.time(); TTS_LOG[:] = [t for t in TTS_LOG if now - t < 86400]
+    if len(TTS_LOG) >= 40 or sum(1 for t in TTS_LOG if now - t < 60) >= 4: return None
+    url = (os.environ.get('KS_TTS_URL') if os.environ.get('KS_TEST_MODE') == '1' else None) or ('https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent' % GEN_TTS_MODEL)
+    body = json.dumps({'contents': [{'parts': [{'text': text}]}], 'generationConfig': {'responseModalities': ['AUDIO'], 'speechConfig': {'voiceConfig': {'prebuiltVoiceConfig': {'voiceName': os.environ.get('GEN_TTS_VOICE', 'Kore')}}}}}).encode()
+    req = urllib.request.Request(url, body, {'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY, 'User-Agent': 'kisansaathi/1'})
+    TTS_LOG.append(now)
+    try:
+        j = json.loads(urllib.request.urlopen(req, timeout=30).read())
+        for p in (j['candidates'][0]['content'].get('parts') or []):
+            d = p.get('inlineData') or p.get('inline_data')
+            if d and d.get('data'): return (d.get('mimeType') or d.get('mime_type') or 'audio/wav'), _b64.b64decode(d['data'])
+    except Exception: return None
+    return None
 CALL_LANG = {}  # (phone, call) -> 'hi' / 'ml': a bare "yes" or "no" is answered in the language of the draft it confirms
 def _route(path, b):
     r = _route0(path, b)
@@ -174,7 +226,7 @@ def _route0(path, b):
         if not waiting and b.get('_llm'):
             try: DB.commit()  # end the open transaction first: the model call can take seconds and the shared database closes sessions left idle in a transaction
             except Exception: pass
-            _lr = llm_chat((b.get('phone'), call), u)
+            _lr = chat_reply((b.get('phone'), call), u)
             if _lr: return {'intent': 'chat', 'say': _lr}
         if not waiting:
             _st = RI.smalltalk(u)
@@ -266,7 +318,7 @@ def vapi_route(body):
             r = ' '.join(str(locked_tool(fn.get('name'), args, phone, call)).split()); SEEN[key] = (now, r); out.append({'toolCallId': tid, 'result': r})
         except Exception as e: out.append({'toolCallId': tid, 'error': type(e).__name__})
     return {'results': out}
-DASH_OPS = {'/totp/status', '/totp/enroll', '/totp/confirm', '/schemes', '/reminders', '/reminders/add', '/reminders/delete', '/summary', '/records', '/delete', '/say', '/demo/reset', '/transcribe', '/voicewarm'}
+DASH_OPS = {'/totp/status', '/totp/enroll', '/totp/confirm', '/schemes', '/reminders', '/reminders/add', '/reminders/delete', '/summary', '/records', '/delete', '/say', '/demo/reset', '/transcribe', '/voicewarm', '/tts'}
 TR_URL = os.environ.get('TRANSCRIBE_URL', 'https://kisansaathi-voice-demo.onrender.com/api/transcribe'); TR_LOG = []; TR_STATE = {}
 TR_SHORT_OK = {'yes', 'yeah', 'yep', 'no', 'nope', 'haan', 'han', 'ha', 'haa', 'na', 'nahi', 'nahin', 'sari', 'athe', 'alla', 'अरे नहीं', 'हाँ', 'हां', 'हा', 'नहीं', 'नही', 'सही', 'ना', 'ശരി', 'അതെ', 'അല്ല', 'ഇല്ല', 'വേണ്ട'}
 TR_JUNK = {'you', 'thank you', 'thanks', 'thanks for watching', 'thank you for watching', 'bye', 'okay', 'ok', 'uh', 'um', 'hmm', 'mm', 'subscribe', 'please subscribe'}
@@ -338,6 +390,12 @@ def dash_route(op, b, hdr):
         threading.Thread(target=lambda: (lambda: urllib.request.urlopen(TR_URL.rsplit('/api/', 1)[0] + '/', timeout=60).read(1))(), daemon=True).start()
         return 200, {'warm': 'started'}
     if op == '/transcribe': return transcribe(b)
+    if op == '/tts':
+        if not sample: return 403, {'error': 'Server voice replies are on the public sample only. Signed-in replies use your device voice.'}  # a private farmer's reply text never goes to the voice model
+        w = gemini_tts(str(b.get('text') or ''))
+        if not w: return 200, {'audio': None}  # off, busy or capped: the client falls back to its device voice
+        import base64 as _b64
+        return 200, {'audio': _b64.b64encode(w[1]).decode(), 'mime': w[0]}
     b = dict(b); b['phone'] = phone; b['call_id'] = ('dash-' + str(b.get('call_id', '')))[:80]
     b['_llm'] = bool(sample)  # server-set: only the public sample talks to the chat model, never a signed-in private farmer
     res = route(op, b)
@@ -441,7 +499,7 @@ class H(BaseHTTPRequestHandler):
             if used or not VAPI_PRIVATE_KEY:
                 d = ERR_PAGE.encode(); self.send_response(404); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Cache-Control', 'no-store'); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d); return
             d = CALL_PAGE.encode(); self.send_response(200); self.send_header('Content-Type', 'text/html; charset=utf-8'); self.send_header('Cache-Control', 'no-store'); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
-        elif self.path == '/dash/config': self._send(200, {'mode': MODE, 'sample_note': 'Public SAMPLE data only unless a farmer key is entered.' if MODE == 'hybrid' else ''})
+        elif self.path == '/dash/config': self._send(200, {'mode': MODE, 'tts': 'server' if TTS_ON else 'client', 'sample_note': 'Public SAMPLE data only unless a farmer key is entered.' if MODE == 'hybrid' else ''})
         else: self._send(404, {'error': 'not found'})
     def do_POST(self):
         if self.path == '/call/claim':
