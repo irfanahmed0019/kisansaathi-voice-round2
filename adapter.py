@@ -322,8 +322,24 @@ DASH_OPS = {'/totp/status', '/totp/enroll', '/totp/confirm', '/schemes', '/remin
 TR_URL = os.environ.get('TRANSCRIBE_URL', 'https://kisansaathi-voice-demo.onrender.com/api/transcribe'); TR_LOG = []; TR_STATE = {}
 TR_SHORT_OK = {'yes', 'yeah', 'yep', 'no', 'nope', 'haan', 'han', 'ha', 'haa', 'na', 'nahi', 'nahin', 'sari', 'athe', 'alla', 'अरे नहीं', 'हाँ', 'हां', 'हा', 'नहीं', 'नही', 'सही', 'ना', 'ശരി', 'അതെ', 'അല്ല', 'ഇല്ല', 'വേണ്ട'}
 TR_JUNK = {'you', 'thank you', 'thanks', 'thanks for watching', 'thank you for watching', 'bye', 'okay', 'ok', 'uh', 'um', 'hmm', 'mm', 'subscribe', 'please subscribe'}
-def transcribe(b):
-    """Speech to text DRAFT only. Forwards short audio to the free Groq-backed voice service, returns text for the user to check. Never saves anything."""
+def gemini_transcribe(data, mime, lang):
+    """Speech to text (Gemini free tier) for the public sample only: the audio is a draft for the user to check, never saved, one attempt, no retry. Returns the transcript, 'NOSPEECH', or None on any error (the caller then tries the Whisper host)."""
+    import urllib.request, base64 as _b64
+    if not GEMINI_KEY or not data: return None
+    url = (os.environ.get('KS_GEMINI_URL') if os.environ.get('KS_TEST_MODE') == '1' else None) or ('https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent' % GEN_CHAT_MODEL)
+    ln = {'en': 'English', 'hi': 'Hindi', 'ml': 'Malayalam'}.get(lang, 'Malayalam')
+    prompt = ('Transcribe this short voice recording. The speaker is a farmer speaking %s. '
+              'Reply with ONLY the exact words spoken, in the original language and script. '
+              'No translation, no commentary, no quotes. If there is no clear speech, reply with exactly: NOSPEECH') % ln
+    body = json.dumps({'contents': [{'parts': [{'text': prompt}, {'inline_data': {'mime_type': mime, 'data': _b64.b64encode(data).decode()}}]}], 'generationConfig': {'maxOutputTokens': 300, 'temperature': 0}}).encode()
+    req = urllib.request.Request(url, body, {'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY, 'User-Agent': 'kisansaathi/1'})
+    try:
+        j = json.loads(urllib.request.urlopen(req, timeout=30).read())
+        return ' '.join(''.join(p.get('text', '') for p in (j['candidates'][0]['content'].get('parts') or [])).split())[:300]
+    except Exception: return None
+def transcribe(b, sample):
+    """Speech to text DRAFT only. Forwards short audio to the free voice service, returns text for the user to check. Never saves anything. Public sample scope: the user's Gemini key transcribes first, the Groq-backed Whisper host is the fallback. Private farmer scope: Whisper host only, Gemini never hears it."""
+
     import base64, urllib.request, urllib.error
     now = time.time(); TR_LOG[:] = [t for t in TR_LOG if now - t < 86400]
     if len(TR_LOG) >= 60 or sum(1 for t in TR_LOG if now - t < 60) >= 6: return 429, {'error': 'Voice limit reached for now. Please type instead.'}
@@ -335,9 +351,13 @@ def transcribe(b):
     pre = ('--%s\r\nContent-Disposition: form-data; name="lang"\r\n\r\n%s\r\n--%s\r\nContent-Disposition: form-data; name="audio"; filename="a.webm"\r\nContent-Type: %s\r\n\r\n' % (bd, lang, bd, mime)).encode()
     req = urllib.request.Request(TR_URL, pre + data + ('\r\n--%s--\r\n' % bd).encode(), {'Content-Type': 'multipart/form-data; boundary=' + bd})
     TR_LOG.append(now)
-    j = None
+    j = None; stt = 'whisper'
+    if sample and GEMINI_KEY:  # the user's Gemini key hears the public sample only; a signed-in private farmer's speech stays on the Whisper host below
+        g = gemini_transcribe(data, mime, lang)
+        if g and g.strip(' .,!?').upper() == 'NOSPEECH': return 200, {'error': 'No clear speech heard. Please try again or type.'}
+        if g: j = {'text': g}; stt = 'gemini'
     wait = float(os.environ.get('TR_RETRY_WAIT', '8'))
-    for attempt in range(3):  # speech-to-text is read-only and free, so a retry cannot double-save or double-bill; the free voice host sleeps and answers 502/503/504 while it wakes
+    for attempt in range(3 if j is None else 0):  # speech-to-text is read-only and free, so a retry cannot double-save or double-bill; the free voice host sleeps and answers 502/503/504 while it wakes
         try: j = json.loads(urllib.request.urlopen(req, timeout=50).read()); TR_STATE['ok'] = time.time(); break
         except urllib.error.HTTPError as e:
             if e.code == 429: return 429, {'error': 'Voice service is busy. Please wait a minute, or type.'}
@@ -348,9 +368,9 @@ def transcribe(b):
             return 502, {'error': 'Speech service did not answer. Please try again in a few seconds, or type.'}
     t = ' '.join((j.get('text') or '').split())[:300]
     core = re.sub(r'[^\w]+', ' ', t.lower(), flags=re.U).strip()
-    if t.lower().strip(' .,!?।\u0964') in TR_SHORT_OK: return 200, {'text': t, 'draft_only': True}  # a spoken yes or no is the whole confirmation step; the length filter must not eat it
+    if t.lower().strip(' .,!?।\u0964') in TR_SHORT_OK: return 200, {'text': t, 'draft_only': True, 'stt': stt}  # a spoken yes or no is the whole confirmation step; the length filter must not eat it
     if len(core) <= 3 or core in TR_JUNK: return 200, {'error': 'No clear speech heard. Please try again or type.'}
-    return 200, {'text': t, 'draft_only': True}
+    return 200, {'text': t, 'draft_only': True, 'stt': stt}
 try: FARMER_KEYS = json.loads(os.environ.get('FARMER_KEY_HASHES', '') or '{}')  # {phone: sha256(key)}; hashes only, the key itself is held by the farmer
 except Exception: FARMER_KEYS = {}
 def key_ok(phone, hdr):
@@ -389,7 +409,7 @@ def dash_route(op, b, hdr):
         TR_STATE['warm'] = time.time()
         threading.Thread(target=lambda: (lambda: urllib.request.urlopen(TR_URL.rsplit('/api/', 1)[0] + '/', timeout=60).read(1))(), daemon=True).start()
         return 200, {'warm': 'started'}
-    if op == '/transcribe': return transcribe(b)
+    if op == '/transcribe': return transcribe(b, sample)
     if op == '/tts':
         if not sample: return 403, {'error': 'Server voice replies are on the public sample only. Signed-in replies use your device voice.'}  # a private farmer's reply text never goes to the voice model
         w = gemini_tts(str(b.get('text') or ''))
