@@ -430,7 +430,10 @@ def short_scope(note, checked):
     m = re.search(r'How to apply:\s*(.*?)\s*Checked \d{4}-\d{2}-\d{2}', note, re.S)
     how = (' How to apply: ' + m.group(1).strip()) if m else ''
     return ('Informational only: this does not decide your eligibility and cannot say whether an application will be approved.' + how
-            + ' Checked %s against the official source. Amounts, limits, deadlines and availability can change and are not confirmed here: check the official source or your bank or Krishi Bhavan.' % checked)
+            + ' This is a saved summary, not a live lookup. Checked %s against the official source. Amounts, limits, deadlines and availability can change and are not confirmed here: check the official source or your bank or Krishi Bhavan.' % checked)
+
+
+UNSERVED_SCHEMES = {'kerala-karshaka-kshemanidhi', 'soil-health-card', 'midh-kerala'}  # homepage-level or 25 Nov checks only: kept below for later verification, not served
 
 
 def seed_schemes(db):
@@ -442,7 +445,7 @@ def seed_schemes(db):
       "Rs 6,000 per year per eligible farmer family, paid directly to the bank account in installments.",
       "All landholding farmer families with cultivable land, subject to exclusions: institutional landholders; constitutional post holders, ministers, MPs/MLAs, mayors, district panchayat chairpersons; serving or retired government/PSU employees (except MTS/Class IV/Group D); pensioners with monthly pension Rs 10,000 or more; income-tax payers; registered professionals.",
       "https://www.pmkisan.gov.in/",
-      "2026-11-25",
+      "2026-11-29",
       "national",
       "Informational only: this does not decide your eligibility and cannot say whether an application will be approved. How to apply: pmkisan.gov.in Farmer Corner, Common Service Centres, or Krishi Bhavan. Beneficiary status can be checked on the same site. Checked 2026-11-25 against the official source; the policy itself may have changed. Eligibility wording comes from the Revised Operational Guidelines. An older FAQ PDF on the same site still mentions a 2-hectare ceiling; that text is outdated and must not be used. Cite the guidelines, not the FAQ."
      ],
@@ -451,20 +454,20 @@ def seed_schemes(db):
       "PMFBY",
       "Crop insurance against yield loss from non-preventable natural risks, pre-sowing to post-harvest. Farmer premium is capped at low rates set in scheme guidelines; the balance premium is shared by Central and State governments.",
       "All farmers growing notified crops in notified areas, including sharecroppers and tenant farmers. Voluntary for farmers since Kharif 2020.",
-      "https://pmfby.gov.in/",
-      "2026-11-25",
+      "https://pmfby.gov.in/faq",
+      "2026-11-29",
       "national",
-      "Informational only: this does not decide your eligibility and cannot say whether an application will be approved. How to apply: Banks, Common Service Centres, insurance companies, or the PMFBY portal; Krishi Bhavan can guide. Checked 2026-11-25 against the official source; the policy itself may have changed. Notified crops, areas and enrollment deadlines are state and season specific; never quote a deadline from this record. Exact premium percentages were last confirmed in a Feb 2025 PIB release and are omitted here until reverified against a current document. pmfby.gov.in about pages timed out during checking."
+      "Informational only: this does not decide your eligibility and cannot say whether an application will be approved. How to apply: Banks, Common Service Centres, insurance companies, or the PMFBY portal; Krishi Bhavan can guide. Checked 2026-11-25 against the official source; the policy itself may have changed. Notified crops, areas and enrollment deadlines are state and season specific; never quote a deadline from this record. Per the PMFBY FAQ page at pmfby.gov.in (an older page, not confirmed for the current season): farmer premium 2.0% of sum insured for Kharif foodgrain and oilseeds, 1.5% for Rabi, 5% for annual commercial or horticultural crops, or the actuarial rate if lower. Rates can change each season, so confirm with your bank or Krishi Bhavan."
      ],
      [
       "kcc",
       "Kisan Credit Card (KCC)",
       "Short-term credit for crop cultivation and allied activities (animal husbandry, dairy, fisheries, bee keeping) at concessional interest, with an incentive for timely repayment under the Modified Interest Subvention Scheme.",
       "Farmers including owner cultivators, tenant farmers, oral lessees, sharecroppers, and SHGs/JLGs; allied-activity farmers included. Aadhaar seeding and e-KYC required. Exact documents are set by the lending bank.",
-      "https://rbi.org.in/Scripts/NotificationUser.aspx?Id=13270",
-      "2026-11-25",
+      "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2303716&lang=2&reg=48",
+      "2026-11-29",
       "national",
-      "Informational only: this does not decide your eligibility and cannot say whether an application will be approved. How to apply: Bank branches, cooperative banks, PACS. Checked 2026-11-25 against the official source; the policy itself may have changed. The latest RBI operational circular found covers financial year 2025-26, which has ended; no current-FY circular was verified. All specific rates and limits are therefore omitted from this record. A Rs 5 lakh limit mentioned in a Budget 2025-26 announcement was NOT reflected in the FY 2025-26 RBI circular (which kept Rs 3 lakh), so do not quote it."
+      "Informational only: this does not decide your eligibility and cannot say whether an application will be approved. How to apply: Bank branches, cooperative banks, PACS. Checked 2026-11-29 against official sources; the policy itself may have changed. Official pages describe several different limits (the overall card limit, the part of a loan that earns the interest subsidy, and the part that needs no collateral), and we could not confirm the exact current-year figures, so no limit, rate or other number is quoted here. Also, RBI issued new KCC Directions on 19 June 2026 that apply only to loans sanctioned from 1 January 2027 and differ by bank type. For current terms see the Press Information Bureau page linked here and RBI's KCC directions at https://www.rbi.org.in/scripts/BS_ViewMasDirections.aspx?id=13525, or ask your bank."
      ],
      [
       "kerala-karshaka-kshemanidhi",
@@ -497,18 +500,35 @@ def seed_schemes(db):
       "Informational only: this does not decide your eligibility and cannot say whether an application will be approved. How to apply: State Horticulture Mission Kerala, Thiruvananthapuram (contact details on the site); via Krishi Bhavan. Checked 2026-11-25 against the official source; the policy itself may have changed. Specific subsidy rates published on the page may change by year; component availability is subject to current-year approval. Quote the source page rather than fixed numbers."
      ]
     ]
+    rows = [r for r in rows if r[0] not in UNSERVED_SCHEMES]  # only entries re-verified from official pages on 2026-11-29 are served
     for r in rows:
         r[7] = short_scope(r[7], r[5]); db.execute('INSERT OR REPLACE INTO schemes VALUES(?,?,?,?,?,?,?,?)', r)
     db.execute("DELETE FROM schemes WHERE id NOT IN (%s)" % ",".join("'%s'" % r[0] for r in rows))
     db.commit()
 
 
-def scheme_answer(db, key):
+# Hindi wording for the served schemes. Same facts as the English records, no added numbers or claims.
+HI_SCHEMES = {
+    'pm-kisan': ('पीएम-किसान', 'पात्र किसान परिवार को प्रति वर्ष 6,000 रुपये, किस्तों में सीधे बैंक खाते में।',
+                 'pmkisan.gov.in का Farmer Corner, कॉमन सर्विस सेंटर या कृषि भवन। लाभार्थी की स्थिति उसी साइट पर देखी जा सकती है।'),
+    'pmfby': ('पीएमएफबीवाई (फसल बीमा)', 'बुवाई से पहले से कटाई के बाद तक, रोकी न जा सकने वाली प्राकृतिक आपदाओं से उपज के नुकसान के विरुद्ध फसल बीमा। किसान का प्रीमियम योजना के दिशानिर्देशों में तय कम दरों तक सीमित है; बाकी प्रीमियम केंद्र और राज्य सरकारें मिलकर देती हैं।',
+              'बैंक, कॉमन सर्विस सेंटर, बीमा कंपनियाँ या PMFBY पोर्टल; कृषि भवन मार्गदर्शन कर सकता है।'),
+    'kcc': ('किसान क्रेडिट कार्ड (KCC)', 'फसल की खेती और संबद्ध गतिविधियों (पशुपालन, डेयरी, मत्स्यपालन, मधुमक्खी पालन) के लिए अल्पकालिक ऋण, रियायती ब्याज पर, संशोधित ब्याज सहायता योजना के तहत समय पर चुकाने पर प्रोत्साहन के साथ।',
+            'बैंक शाखाएँ, सहकारी बैंक, PACS।'),
+}
+
+
+def scheme_answer(db, key, hi=False):
     r = db.execute('SELECT * FROM schemes WHERE id=?', (key,)).fetchone()
     if not r:
         names = ', '.join(x['name'] for x in db.execute('SELECT name FROM schemes ORDER BY id').fetchall())
+        if hi: return 'मेरे पास इनके जाँचे हुए रिकॉर्ड हैं: %s। नाम लेकर पूछें, या अपने कृषि भवन से पूछें।' % names
         return 'I only have checked records for: %s. Ask by name, or ask your Krishi Bhavan.' % names
-    return '%s: %s Source: %s, dated %s. %s' % (r['name'], r['benefit'], r['source_url'], r['verified_date'], r['scope_note'])
+    if hi and key in HI_SCHEMES:
+        name, benefit, how = HI_SCHEMES[key]
+        return ('%s: %s स्रोत: %s (हमारी जाँच की तारीख़ %s; स्रोत पेज की अपनी प्रकाशन तिथि अलग हो सकती है)। केवल जानकारी: यह आपकी पात्रता तय नहीं करता और यह नहीं बता सकता कि आवेदन मंज़ूर होगा या नहीं। आवेदन कैसे करें: %s यह सहेजा हुआ सारांश है, लाइव खोज नहीं। आधिकारिक स्रोत से जाँच की तारीख़ %s। राशि, सीमा, अंतिम तारीख़ और उपलब्धता बदल सकती हैं और यहाँ पुष्ट नहीं हैं: आधिकारिक स्रोत, अपने बैंक या कृषि भवन से जाँचें।'
+                % (name, benefit, r['source_url'], r['verified_date'], how, r['verified_date']))
+    return '%s: %s Source: %s (our check date %s; the source page may carry its own publication date). %s' % (r['name'], r['benefit'], r['source_url'], r['verified_date'], r['scope_note'])
 
 
 def _ch(token): return hashlib.sha256(('callclaim:' + (token or '')).encode()).hexdigest()
