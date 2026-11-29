@@ -414,6 +414,10 @@ check(_L.localize('Saved. For 2026-11-01 to 2026-11-30, sales Rs 4,900, expenses
 check('950 रुपये' in _L.localize('You sold 50 kg onion for Rs 950 on 2026-11-27. Save this? Say yes or no, or say the correct amount.', 'hi'), 'localize: corrected read-back in Hindi')
 check(_RI.input_lang('हाँ') == 'hi' and _RI.input_lang('ശരി') == 'ml' and _RI.input_lang('yes') is None, 'input_lang')
 check(_RI.parse('hello five ten', False)['intent'] == 'other', 'ambiguous number words are not guessed')
+for _u in ('So what are the loans available for my rice cultivation', 'what loan can i get for farming', 'can i borrow money for seeds'):
+    check(_RI.parse(_u, False)['intent'] == 'scheme_query' and _RI.parse(_u, False)['scheme'] == 'kcc', 'loan question routes to the checked KCC record %r' % _u)
+check(_RI.parse('मुझे फसल के लिए कर्ज चाहिए', False).get('scheme') == 'kcc' and _RI.parse('കൃഷിക്ക് വായ്പ എവിടെ കിട്ടും', False).get('scheme') == 'kcc', 'Hindi and Malayalam loan words route to KCC')
+check(_RI.parse('I sold 50 kg onion for 900 rupees', False)['intent'] == 'ledger_sale', 'a ledger sentence with money still parses as a sale, not a scheme query')
 # speech-to-text: the free voice host answers 502 while it wakes; the read-only transcribe call retries instead of failing the farmer
 import base64 as _b64t
 _TRN = {'n': 0, 'fail': 2}; _TXT = {'t': 'I sold fifty kilo onion for nine hundred'}
