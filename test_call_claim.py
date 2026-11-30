@@ -725,3 +725,39 @@ check(_ad._tts_key('same text') != _k0, 'the voice-cache key covers the configur
 _ad.TR_URL = 'http://other-host/api/transcribe'
 check(_ad._tts_key('same text') != _k0, 'the voice-cache key covers the piper endpoint, not the text alone')
 print('voice cache checks passed')
+
+# Loose sale/expense lines: quantity without a price asks for the price, STT slips are tolerated, and nothing is saved before an explicit yes.
+os.environ['MODE'] = 'demo'
+_pc = [0]
+def _say(u, call):
+    return _ad._route('/say', {'phone': _ad.DEMO, 'call_id': call, 'utterance': u})
+def _count():
+    return _ad.DB.execute('select count(*) from transactions where confirmed=1').fetchone()[0]
+_c0 = _count()
+r = _say('I sold 900 kilogram over rice', 'lr1')
+check(r['intent'] == 'ledger_ask' and 'rice' in r['say'] and '900' in r['say'], 'a sale with a quantity, a slip for "of" and no price asks for the total amount ' + str(r))
+check(_count() == _c0, 'asking for the price saves nothing')
+r = _say('4000 rupees', 'lr1')
+check(r['intent'] == 'ledger_sale' and 'Rs 4,000' in r['say'] and 'Save this' in r['say'] and _count() == _c0, 'the price the farmer says next gives a read-back and still waits for yes ' + str(r))
+r = _say('yes', 'lr1')
+check(_count() == _c0 + 1, 'yes saves the loose sale')
+r = _say('I sold 900 kilo of tomato', 'lr2')
+check(r['intent'] == 'ledger_ask', 'kilo of tomato without a price asks for it ' + str(r))
+r = _say('what is my balance', 'lr2')
+check(r['intent'] == 'query_balance', 'a different request replaces the open price question')
+r = _say('by 900 kilograms of tomato', 'lr3')
+check(r['intent'] == 'ledger_ask' and 'sale or an expense' in r['say'], 'a quantity line with no clear verb asks sale or expense, it never guesses ' + str(r))
+r = _say('it was a sale', 'lr3'); r = _say('nine hundred rupees', 'lr3')
+check('Rs 900' in r['say'] and 'Save this' in r['say'], 'spoken-word price completes the draft ' + str(r))
+r = _say('I sold 900 kilo of tomato', 'lr4'); r = _say('40 rupees per kilo', 'lr4')
+check(r['intent'] == 'ledger_ask' and 'total' in r['say'], 'a per-kilo rate is not taken as the total ' + str(r))
+r = _say('I sold 900 kilo of tomato', 'lr5'); r = _say('no', 'lr5')
+check(r['say'] == 'Okay, not saved.', 'no cancels the price question')
+r = _say('मैंने 900 किलो टमाटर बेचे', 'lr6')
+check(r['intent'] == 'ledger_ask' and 'टमाटर' not in r['say'] or 'tomato' in r['say'], 'Hindi quantity line without price asks for the price ' + str(r))
+r = _say('4000 रुपये', 'lr6')
+check('4000' in r['say'] and 'सेव' in r['say'], 'Hindi price completes the draft ' + str(r))
+r = _say('I sold 900 kg of tomatoes for 4000', 'lr7')
+check(r['intent'] == 'ledger_sale' and 'tomato for Rs 4,000' in r['say'], 'plural item with full price still works ' + str(r))
+r = _say('good morning', 'lr8'); check(r['intent'] != 'ledger_ask', 'small talk is not treated as a missing price')
+print('loose ledger line checks passed')
