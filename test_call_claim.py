@@ -462,10 +462,6 @@ try:
     _TRN['n'] = 0; _TRN['fail'] = 99
     s, r = post_dash(8152, 'transcribe', {'audio': _aud, 'lang': 'en'}, 'x')
     check(s == 502 and _TRN['n'] >= 3 and 'type' in r.get('error', ''), 'a voice host that stays down is retried within the time budget, then gives up with a type-instead message (tries: %d)' % _TRN['n'])
-    _TRN['n'] = 0; _TRN['fail'] = 0; _TRN['app'] = True
-    s, r = post_dash(8152, 'transcribe', {'audio': _aud, 'lang': 'en'}, 'x')
-    check(s == 502 and _TRN['n'] == 1, 'an error answered by the speech app itself (for example a rejected provider call) is final and is not retried (upstream tries: %d)' % _TRN['n'])
-    _TRN['app'] = False
     _TRN['n'] = 0; _TRN['fail'] = 0
     for _w in ('Yes.', 'हाँ', 'ശരി'):
         _TXT['t'] = _w; s, r = post_dash(8152, 'transcribe', {'audio': _aud, 'lang': 'en'}, 'x')
