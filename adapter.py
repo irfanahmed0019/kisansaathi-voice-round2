@@ -345,6 +345,7 @@ def vapi_route(body):
     return {'results': out}
 DASH_OPS = {'/totp/status', '/totp/enroll', '/totp/confirm', '/schemes', '/reminders', '/reminders/add', '/reminders/delete', '/summary', '/records', '/delete', '/say', '/demo/reset', '/transcribe', '/voicewarm', '/tts'}
 TR_URL = os.environ.get('TRANSCRIBE_URL', 'https://kisansaathi-voice-stt.onrender.com/api/transcribe'); TR_LOG = []; TR_STATE = {}
+UA_HDR = {'User-Agent': 'Mozilla/5.0 (compatible; KisanSaathi/1.0)', 'Accept': '*/*'}
 TR_SHORT_OK = {'yes', 'yeah', 'yep', 'no', 'nope', 'haan', 'han', 'ha', 'haa', 'na', 'nahi', 'nahin', 'sari', 'athe', 'alla', 'अरे नहीं', 'हाँ', 'हां', 'हा', 'नहीं', 'नही', 'सही', 'ना', 'ശരി', 'അതെ', 'അല്ല', 'ഇല്ല', 'വേണ്ട'}
 TR_JUNK = {'you', 'thank you', 'thanks', 'thanks for watching', 'thank you for watching', 'bye', 'okay', 'ok', 'uh', 'um', 'hmm', 'mm', 'subscribe', 'please subscribe'}
 def gemini_transcribe(data, mime, lang):
@@ -374,7 +375,7 @@ def transcribe(b, sample):
     lang = b.get('lang') if b.get('lang') in ('ml', 'en', 'hi') else 'ml'
     bd = '----ks' + os.urandom(8).hex(); mime = str(b.get('mime', 'audio/webm'))[:40]
     pre = ('--%s\r\nContent-Disposition: form-data; name="lang"\r\n\r\n%s\r\n--%s\r\nContent-Disposition: form-data; name="audio"; filename="a.webm"\r\nContent-Type: %s\r\n\r\n' % (bd, lang, bd, mime)).encode()
-    req = urllib.request.Request(TR_URL, pre + data + ('\r\n--%s--\r\n' % bd).encode(), {'Content-Type': 'multipart/form-data; boundary=' + bd})
+    req = urllib.request.Request(TR_URL, pre + data + ('\r\n--%s--\r\n' % bd).encode(), dict(UA_HDR, **{'Content-Type': 'multipart/form-data; boundary=' + bd}))
     TR_LOG.append(now)
     j = None; stt = 'whisper'
     if sample and GEMINI_KEY:  # the user's Gemini key hears the public sample only; a signed-in private farmer's speech stays on the Whisper host below
@@ -437,7 +438,7 @@ def dash_route(op, b, hdr):
         import urllib.request
         if time.time() - TR_STATE.get('warm', 0) < 120: return 200, {'warm': 'recent'}
         TR_STATE['warm'] = time.time()
-        threading.Thread(target=lambda: (lambda: urllib.request.urlopen(TR_URL.rsplit('/api/', 1)[0] + '/', timeout=60).read(1))(), daemon=True).start()
+        threading.Thread(target=lambda: (lambda: urllib.request.urlopen(urllib.request.Request(TR_URL.rsplit('/api/', 1)[0] + '/', headers=UA_HDR), timeout=90).read(1))(), daemon=True).start()  # a browser-like User-Agent: the front proxy answered the default Python-urllib one with a quick 502 and did not wake the sleeping host
         return 200, {'warm': 'started'}
     if op == '/transcribe': return transcribe(b, sample)
     if op == '/tts':
