@@ -381,16 +381,18 @@ def transcribe(b, sample):
         g = gemini_transcribe(data, mime, lang)
         if g and g.strip(' .,!?').upper() == 'NOSPEECH': return 200, {'error': 'No clear speech heard. Please try again or type.'}
         if g: j = {'text': g}; stt = 'gemini'
-    wait = float(os.environ.get('TR_RETRY_WAIT', '8'))
-    t_end = now + float(os.environ.get('TR_BUDGET', '60'))  # whole Whisper stage must finish well before the host proxy's ~100 s limit, so the browser gets a clean message, not a gateway error
-    for attempt in range(3 if j is None else 0):  # speech-to-text is read-only and free, so a retry cannot double-save or double-bill; the free voice host sleeps and answers 502/503/504 while it wakes
+    wait = float(os.environ.get('TR_RETRY_WAIT', '5'))
+    t_end = now + float(os.environ.get('TR_BUDGET', '80'))  # whole Whisper stage must finish before the host proxy's ~100 s limit, so the browser gets a clean message, not a gateway error
+    for attempt in range(40 if j is None else 0):  # time-boxed, not 3 tries: the free voice host sleeps and a Render gateway answers 502/503/504 within a second until it is awake (about 40 to 50 s), so keep trying inside the budget. A reply from the speech app itself (it names the Speech service) is final and is never retried, so a real Groq error cannot multiply upstream calls
         try: j = json.loads(urllib.request.urlopen(req, timeout=max(5, min(50, t_end - time.time()))).read()); TR_STATE['ok'] = time.time(); break
         except urllib.error.HTTPError as e:
             if e.code == 429: return 429, {'error': 'Voice service is busy. Please wait a minute, or type.'}
-            if e.code in (502, 503, 504) and attempt < 2 and time.time() + wait < t_end - 5: time.sleep(wait); continue
+            try: eb = e.read(2000).decode('utf-8', 'ignore')
+            except Exception: eb = ''
+            if e.code in (502, 503, 504) and 'Speech service' not in eb and time.time() + wait < t_end - 5: time.sleep(wait); continue
             return 502, {'error': 'Speech service failed (%s). Please try again in a few seconds, or type.' % e.code}
         except Exception:
-            if attempt < 2 and time.time() + wait < t_end - 5: time.sleep(wait); continue
+            if time.time() + wait < t_end - 5: time.sleep(wait); continue
             return 502, {'error': 'Speech service did not answer. Please try again in a few seconds, or type.'}
     t = ' '.join((j.get('text') or '').split())[:300]
     core = re.sub(r'[^\w]+', ' ', t.lower(), flags=re.U).strip()
