@@ -382,7 +382,7 @@ def transcribe(b, sample):
         if g and g.strip(' .,!?').upper() == 'NOSPEECH': return 200, {'error': 'No clear speech heard. Please try again or type.'}
         if g: j = {'text': g}; stt = 'gemini'
     wait = float(os.environ.get('TR_RETRY_WAIT', '5'))
-    t_end = now + float(os.environ.get('TR_BUDGET', '80'))  # whole Whisper stage must finish before the host proxy's ~100 s limit, so the browser gets a clean message, not a gateway error
+    t_end = now + float(os.environ.get('TR_BUDGET', '60'))  # whole Whisper stage must finish before the host proxy's ~100 s limit, so the browser gets a clean message, not a gateway error
     for attempt in range(40 if j is None else 0):  # time-boxed, not 3 tries: the free voice host sleeps and a Render gateway answers 502/503/504 within a second until it is awake (about 40 to 50 s), so keep trying inside the budget. A reply from the speech app itself (it names the Speech service) is final and is never retried, so a real Groq error cannot multiply upstream calls
         try: j = json.loads(urllib.request.urlopen(req, timeout=max(5, min(50, t_end - time.time()))).read()); TR_STATE['ok'] = time.time(); break
         except urllib.error.HTTPError as e:
