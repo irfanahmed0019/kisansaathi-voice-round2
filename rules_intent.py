@@ -63,6 +63,69 @@ def parse_ml(utt):
     if sold: return {'intent': 'ledger_sale', 'extraction': {'type': 'sale', 'item': item, 'quantity': q, 'unit': u, 'amount_inr': amount}}
     return {'intent': 'ledger_expense', 'extraction': {'type': 'expense', 'item': item, 'amount_inr': amount}}
 
+
+_ENUNIT = r'(kgs?|kilograms?|kilogrammes?|kilos?|quintals?|tons?|tonnes?|litres?|liters?|dozens?|bags?)'
+_STOPW = {'for', 'at', 'today', 'yesterday', 'and', 'please', 'the', 'a', 'an', 'my', 'some', 'rupees', 'rs', 'in', 'to', 'now'}
+
+def _norm_unit(u):
+    u = (u or '').lower().strip()
+    if re.fullmatch(r'kgs?|kilos?|kilograms?|kilogrammes?', u): return 'kg'
+    if re.fullmatch(r'quintals?', u): return 'quintal'
+    if re.fullmatch(r'tons?|tonnes?', u): return 'ton'
+    if re.fullmatch(r'litres?|liters?', u): return 'litre'
+    return _UNITMAP.get(u, u.rstrip('s') if u.endswith('s') and len(u) > 3 else u)
+
+def _norm_item(item):
+    """Plain item name: drop filler words, singular for a single word (tomatoes -> tomato)."""
+    w = [x for x in re.findall(r"[a-z\u0900-\u097f\u0d00-\u0d7f]+", (item or '').lower()) if x not in _STOPW and not re.fullmatch(_SOLD + '|' + _SPENT + r'|se|ne|ko|hai|hain|है|हैं|था|थे|दिया|दिए|kiya|kiye|किया|किए', x)]
+    w = [_ITEMMAP.get(x, x) for x in w[:2]]
+    if len(w) == 1:
+        x = w[0]
+        if x.endswith('oes') and len(x) > 4: x = x[:-2]
+        elif x.endswith('s') and not x.endswith('ss') and len(x) > 3 and x not in _ITEMMAP.values(): x = x[:-1]
+        w = [x]
+    return ' '.join(w)
+
+def parse_partial(utt):
+    """A sale or expense that names item and quantity but no price, or a quantity line with no sale/expense word. Never invents an amount or a type: returns what was said and what is missing ('amount' or 'type'). The adapter asks for it and the normal confirm step still follows."""
+    t = re.sub(r'\s+', ' ', (utt or '').lower().translate(_MLD)).strip()
+    if not t or re.search(r'\bfor\s+(?:rs\.?|₹)?\s*\d', t): return None
+    typ = None
+    if re.search(_SOLD, t) or re.search(r'\b(?:sold|sole|sould|sell|sale)\b', t): typ = 'sale'
+    elif re.search(_SPENT, t) or re.search(r'\b(?:spent|bought|buy|purchased|purchase|buying)\b', t): typ = 'expense'
+    mq = re.search(r'(\d[\d,.]*)\s*(' + _ENUNIT[1:-1] + '|' + _UNIT[1:-1] + r')(?![a-z])', t)
+    if not mq: return None
+    nums = [n for n in re.findall(r'\d[\d,]*(?:\.\d+)?', t) if n != mq.group(1)]
+    if nums: return None
+    try: q = float(mq.group(1).replace(',', ''))
+    except ValueError: return None
+    if q <= 0: return None
+    u = _norm_unit(mq.group(2))
+    rest = t[mq.end():]
+    m = re.match(r'\s*(?:(?:of|over|off|ov|on|from)\s+)?([a-z\u0900-\u097f\u0d00-\u0d7f]+(?:\s[a-z\u0900-\u097f\u0d00-\u0d7f]+)?)', rest)
+    item = _norm_item(m.group(1)) if m else ''
+    if not item:
+        words = [w for w in re.findall(r"[a-z\u0900-\u097f\u0d00-\u0d7f]+", t) if not re.match('(' + _SOLD + '|' + _SPENT + '|' + _UNIT + r'|by|buy|bought|sold|spent|i|maine|मैंने|किया|किए|ne|ka|ki|ke|का|की|के|में|को|न|नहीं)$', w) and w not in _STOPW]
+        item = _norm_item(' '.join(words[:2]))
+    if not item or item.isdigit(): return None
+    ex = {'type': typ, 'item': item, 'quantity': q, 'unit': u}
+    return {'intent': 'ledger_partial', 'extraction': ex, 'missing': 'type' if not typ else 'amount'}
+
+def type_from_reply(utt):
+    t = (utt or '').lower()
+    if re.search(_SOLD + r'|\b(?:sold|sale|sell|selling)\b', t): return 'sale'
+    if re.search(_SPENT + r'|\b(?:spent|expense|expenses|bought|buy|purchased|purchase|cost)\b', t): return 'expense'
+    return None
+
+def ask_text(ex, missing, utt=''):
+    hi = is_hindi_input(utt) and not is_malayalam_input(utt)
+    q = ('%g %s ' % (ex['quantity'], ('किलो' if hi and ex.get('unit') == 'kg' else ex.get('unit')) or '')).replace('  ', ' ') if ex.get('quantity') else ''
+    if missing == 'type':
+        return ('यह बिक्री थी या खर्च? बोलिए: बिक्री, या खर्च।' if hi else 'Was it a sale or an expense? Say sale or expense.')
+    if ex.get('type') == 'expense':
+        return ('%s%s पर कुल कितने रुपये खर्च हुए? रकम बोलिए।' % (q, ex['item']) if hi else 'How much did you spend in total, in rupees, on %s%s?' % (q, ex['item']))
+    return ('%s%s कितने रुपये में बेचा? कुल रकम बोलिए।' % (q, ex['item']) if hi else 'What was the total amount in rupees you got for %s%s? Say the amount.' % (q, ex['item']))
+
 _MON = {m: i + 1 for i, m in enumerate('january february march april may june july august september october november december'.split())}
 _MON.update({m[:3]: i for m, i in list(_MON.items())}); _MON['sept'] = 9
 def parse_when(t, today):
@@ -131,9 +194,9 @@ def parse(utt, waiting):
         return {'intent': 'confirm_reply'}
     m = re.search(r'\bremind(?:er)?\b(?:\s+me)?(?:\s+(?:to|about|of))?\s*(.*)', t)
     if m and not waiting: return {'intent': 'set_reminder', 'text': t}
-    m = re.search(r'sold\s+(?:(\d[\d,.]*)\s*(kg|kgs|kilo|kilos|kilogram|kilograms|quintal|ton|litre|l|dozen|bags?)\s+)?(?:of\s+)?([a-z ]+?)\s+for\s+(?:rs\.?|₹)?\s*(\d[\d,.]*)', t)
+    m = re.search(r'\b(?:sold|sole|sould|sell)\s+(?:(\d[\d,.]*)\s*(kg|kgs|kilo|kilos|kilogram|kilograms|kilogramme|kilogrammes|quintals?|tons?|tonnes?|litres?|liters?|l|dozens?|bags?)\s+)?(?:(?:of|over|off|ov|on)\s+)?([a-z ]+?)\s+(?:for)\s+(?:rs\.?|₹)?\s*(\d[\d,.]*)', t)
     if m:
-        q, u, item, a = m.groups(); u = _UNITMAP.get(u, 'kg' if u in ('kgs',) else u); return {'intent': 'ledger_sale', 'extraction': {'type': 'sale', 'item': item.strip(), 'quantity': float(q.replace(',', '')) if q else None, 'unit': u, 'amount_inr': float(a.replace(',', ''))}}
+        q, u, item, a = m.groups(); u = _norm_unit(u); item = _norm_item(item); return {'intent': 'ledger_sale', 'extraction': {'type': 'sale', 'item': item.strip(), 'quantity': float(q.replace(',', '')) if q else None, 'unit': u, 'amount_inr': float(a.replace(',', ''))}}
     m = re.search(r'spent\s+(?:rs\.?|₹)?\s*(\d[\d,.]*)\s*(?:rupees?|rs)?\s+on\s+([a-z ]+)', t)
     if m:
         a, item = m.groups(); return {'intent': 'ledger_expense', 'extraction': {'type': 'expense', 'item': item.strip(), 'amount_inr': float(a.replace(',', ''))}}
