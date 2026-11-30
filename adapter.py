@@ -203,6 +203,30 @@ def piper_tts(text):
         return data if data[:4] == b'RIFF' else None
     except Exception: return None
 CALL_LANG = {}  # (phone, call) -> 'hi' / 'ml': a bare "yes" or "no" is answered in the language of the draft it confirms
+PRICE_PEND = {}  # (phone, call) -> {'ex','missing','u','t','tries'}: a quantity line that still needs its total amount or its type
+def _complete_partial(f, call, key, pp, u):
+    import re as _r
+    ex = dict(pp['ex']); t = (u or '').lower().strip()
+    if _r.search(r"\b(no|cancel|nope|stop|never ?mind)\b|नहीं|रद्द", t) and not _r.search(r'\d', t):
+        PRICE_PEND.pop(key, None); return {'intent': 'ledger_ask', 'say': 'Okay, not saved.'}
+    if pp['missing'] == 'type':
+        ty = RI.type_from_reply(u)
+        if ty:
+            ex['type'] = ty; pp['ex'] = ex; pp['missing'] = 'amount'; pp['u'] = (pp['u'] + ' ' + u).strip(); pp['tries'] = 0; pp['t'] = time.time()
+            return {'intent': 'ledger_ask', 'say': RI.ask_text(ex, 'amount', pp['u']), 'awaiting': True}
+    else:
+        w = RI.words_to_digits(u); nums = L._numbers_in(w) | L._numbers_in(u)
+        unitnum = _r.search(r'\d[\d,.]*\s*' + RI._ENUNIT + r'\b|\d[\d,.]*\s*(?:किलो|കിലോ)', t)
+        if _r.search(r'\b(?:per|each|every|a)\s*(?:kg|kilo|kilos|kilogram|quintal|litre|liter|dozen|bag)\b|/\s*(?:kg|kilo)|प्रति|पर\s*किलो|ഒരു\s*കിലോ', t) and nums:
+            pp['tries'] += 1; return {'intent': 'ledger_ask', 'say': ('Please say the total amount in rupees, not the rate per unit.' if not RI.is_hindi_input(pp['u']) else 'कृपया कुल रकम रुपये में बोलिए, प्रति इकाई भाव नहीं।')}
+        if len(nums) == 1 and not unitnum:
+            ex['amount_inr'] = next(iter(nums)); PRICE_PEND.pop(key, None)
+            r = L.make_draft(DB, f, call, ex, pp['u'] + ' ' + u, today()); s = r.get('say') or r.get('ask')
+            if r.get('draft_id') and RI.is_hindi_input(pp['u'] + ' ' + u) and not RI.is_malayalam_input(pp['u'] + ' ' + u): s = L.readback_hi(ex)
+            return {'intent': 'ledger_' + ex['type'], 'say': s}
+    pp['tries'] += 1
+    if pp['tries'] >= 2: PRICE_PEND.pop(key, None); return None
+    return {'intent': 'ledger_ask', 'say': RI.ask_text(ex, pp['missing'], pp['u']), 'awaiting': True}
 def _route(path, b):
     r = _route0(path, b)
     if path == '/say' and isinstance(r, dict) and r.get('say'):
@@ -228,6 +252,17 @@ def _route0(path, b):
     if path == '/reminder': return L.make_reminder(DB, f, call, b.get('message', ''), b.get('when', ''))
     if path == '/say':  # MOCK intent (rules), then the same tested core
         waiting = bool(L._pending(DB, f, call)); p = RI.parse(b.get('utterance', ''), waiting); i = p['intent']; u = b.get('utterance', '')
+        _pk = (b.get('phone'), call); _pp = PRICE_PEND.get(_pk)
+        if _pp and (time.time() - _pp['t'] > 180 or waiting): PRICE_PEND.pop(_pk, None); _pp = None
+        if _pp and i == 'other':  # an earlier sale/expense line lacked its price or its type: this reply may supply it. Only a number the farmer says now is used, and the normal read-back and yes/no still follow.
+            _res = _complete_partial(f, call, _pk, _pp, u)
+            if _res: return _res
+        elif _pp: PRICE_PEND.pop(_pk, None)
+        if i == 'other' and not waiting:
+            _pt = RI.parse_partial(RI.words_to_digits(u))
+            if _pt:
+                PRICE_PEND[_pk] = {'ex': _pt['extraction'], 'missing': _pt['missing'], 'u': u, 't': time.time(), 'tries': 0}; len(PRICE_PEND) > 500 and PRICE_PEND.clear()
+                return {'intent': 'ledger_ask', 'say': RI.ask_text(_pt['extraction'], _pt['missing'], u), 'awaiting': True}
         if i != 'other': FARM_PEND.pop((b.get('phone'), call), None)  # a ledger turn ends any open farming follow-up
         if i == 'confirm_reply': r = L.respond_to_confirmation(DB, f, call, u); return {'intent': i, 'say': r.get('say', 'Nothing is waiting to confirm.')}
         if i in ('ledger_sale', 'ledger_expense'):
