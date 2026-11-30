@@ -394,6 +394,7 @@ def transcribe(b, sample):
         except Exception:
             if time.time() + wait < t_end - 5: time.sleep(wait); continue
             return 502, {'error': 'Speech service did not answer. Please try again in a few seconds, or type.'}
+    if j is None: return 502, {'error': 'Speech service did not answer. Please try again in a few seconds, or type.'}
     t = ' '.join((j.get('text') or '').split())[:300]
     core = re.sub(r'[^\w]+', ' ', t.lower(), flags=re.U).strip()
     ms = int((time.time() - now) * 1000)  # measured server-side turn stage, surfaced so real use can be timed without extra calls
