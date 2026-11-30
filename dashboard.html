@@ -74,4 +74,12 @@ setInterval(paint,700);
 var os=window.speechSynthesis&&speechSynthesis.speak;if(os){speechSynthesis.speak=function(a){try{if(ov.className==="on")add("b",a.text)}catch(e){}return os.apply(this,arguments)}}
 })();
 </script>
+<script>
+/* Wake the free voice host from the user's own browser. A Render-hosted caller cannot wake a sleeping Render service (measured), so the page asks it directly: GET only, no audio, no Groq call, at most once per 2 minutes, only at page open and at mic tap. */
+(function(){var U='https://kisansaathi-voice-stt.onrender.com/',last=0;
+function wake(){try{var n=Date.now();if(n-last<120000)return;last=n;fetch(U,{mode:'no-cors',cache:'no-store',credentials:'omit'}).catch(function(){})}catch(e){}}
+window.__ksWake=wake;wake();
+document.addEventListener('click',function(ev){try{var b=ev.target&&ev.target.closest&&ev.target.closest('button');if(b&&/speak now/i.test(b.textContent||''))wake()}catch(e){}},true);
+})();
+</script>
 </body></html>
