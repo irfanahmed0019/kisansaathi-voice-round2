@@ -344,7 +344,7 @@ def vapi_route(body):
         except Exception as e: out.append({'toolCallId': tid, 'error': type(e).__name__})
     return {'results': out}
 DASH_OPS = {'/totp/status', '/totp/enroll', '/totp/confirm', '/schemes', '/reminders', '/reminders/add', '/reminders/delete', '/summary', '/records', '/delete', '/say', '/demo/reset', '/transcribe', '/voicewarm', '/tts'}
-TR_URL = os.environ.get('TRANSCRIBE_URL', 'https://kisansaathi-voice-demo.onrender.com/api/transcribe'); TR_LOG = []; TR_STATE = {}
+TR_URL = os.environ.get('TRANSCRIBE_URL', 'https://kisansaathi-voice-stt.onrender.com/api/transcribe'); TR_LOG = []; TR_STATE = {}
 TR_SHORT_OK = {'yes', 'yeah', 'yep', 'no', 'nope', 'haan', 'han', 'ha', 'haa', 'na', 'nahi', 'nahin', 'sari', 'athe', 'alla', 'अरे नहीं', 'हाँ', 'हां', 'हा', 'नहीं', 'नही', 'सही', 'ना', 'ശരി', 'അതെ', 'അല്ല', 'ഇല്ല', 'വേണ്ട'}
 TR_JUNK = {'you', 'thank you', 'thanks', 'thanks for watching', 'thank you for watching', 'bye', 'okay', 'ok', 'uh', 'um', 'hmm', 'mm', 'subscribe', 'please subscribe'}
 def gemini_transcribe(data, mime, lang):
