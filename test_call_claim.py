@@ -445,11 +445,12 @@ _TRN = {'n': 0, 'fail': 2}; _TXT = {'t': 'I sold fifty kilo onion for nine hundr
 class _TH(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers.get('Content-Length', 0))); _TRN['n'] += 1
+        if _TRN.get('app'): d = json.dumps({'error': 'Speech service failed (401).'}).encode(); self.send_response(502); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d); return
         if _TRN['n'] <= _TRN['fail']: self.send_response(502); self.end_headers(); return
         d = json.dumps({'text': _TXT['t']}).encode(); self.send_response(200); self.send_header('Content-Length', str(len(d))); self.end_headers(); self.wfile.write(d)
     def log_message(self, *a): pass
 _ths = http.server.ThreadingHTTPServer(('127.0.0.1', 8151), _TH); threading.Thread(target=_ths.serve_forever, daemon=True).start()
-_envt = dict(os.environ, MODE='demo', DB_PATH=tempfile.mktemp(), PORT='8152', TRANSCRIBE_URL='http://127.0.0.1:8151/t', TR_RETRY_WAIT='0.05', FARMER_KEY_HASHES='')
+_envt = dict(os.environ, MODE='demo', DB_PATH=tempfile.mktemp(), PORT='8152', TRANSCRIBE_URL='http://127.0.0.1:8151/t', TR_RETRY_WAIT='0.05', TR_BUDGET='8', FARMER_KEY_HASHES='')
 _pt = subprocess.Popen([sys.executable, 'adapter.py'], env=_envt)
 try:
     for _ in range(120):
@@ -460,7 +461,11 @@ try:
     check(s == 200 and 'onion' in r.get('text', '') and _TRN['n'] == 3, 'transcribe retries a waking voice host (502, 502, then 200) instead of failing')
     _TRN['n'] = 0; _TRN['fail'] = 99
     s, r = post_dash(8152, 'transcribe', {'audio': _aud, 'lang': 'en'}, 'x')
-    check(s == 502 and _TRN['n'] == 3 and 'type' in r.get('error', ''), 'a voice host that stays down gives up after 3 tries with a type-instead message')
+    check(s == 502 and _TRN['n'] >= 3 and 'type' in r.get('error', ''), 'a voice host that stays down is retried within the time budget, then gives up with a type-instead message (tries: %d)' % _TRN['n'])
+    _TRN['n'] = 0; _TRN['fail'] = 0; _TRN['app'] = True
+    s, r = post_dash(8152, 'transcribe', {'audio': _aud, 'lang': 'en'}, 'x')
+    check(s == 502 and _TRN['n'] == 1, 'an error answered by the speech app itself (for example a rejected provider call) is final and is not retried (upstream tries: %d)' % _TRN['n'])
+    _TRN['app'] = False
     _TRN['n'] = 0; _TRN['fail'] = 0
     for _w in ('Yes.', 'हाँ', 'ശരി'):
         _TXT['t'] = _w; s, r = post_dash(8152, 'transcribe', {'audio': _aud, 'lang': 'en'}, 'x')
